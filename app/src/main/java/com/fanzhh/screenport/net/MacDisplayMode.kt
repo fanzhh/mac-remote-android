@@ -16,8 +16,43 @@ private val displayIdPattern = Regex(
 )
 private val displayModePattern = Regex("""(?m)^ +mode (\d+): res:(\d+)x(\d+)([^\r\n]*)""")
 
-/** Returns a displayplacer argument for a single display, or null if its current mode fits best. */
-internal fun selectMacDisplayMode(listing: String, targetWidth: Int, targetHeight: Int): String? {
+internal data class MacDisplayAdjustment(
+    val displayId: String,
+    val rotation: String,
+    val originalMode: Int,
+    val targetMode: Int,
+) {
+    /** The same Mac process applies mode changes and restores the first mode on SSH EOF. */
+    fun sessionCommand(): String = """
+        export PATH=/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin LC_ALL=C
+        apply_mode() {
+            displayplacer "id:$displayId mode:${'$'}1 origin:(0,0) degree:$rotation" >/dev/null 2>&1
+        }
+        restore_mode() {
+            trap '' HUP INT TERM
+            apply_mode $originalMode
+        }
+        trap 'exit' HUP INT TERM
+        while IFS= read -r mode; do
+            case "${'$'}mode" in
+                ''|*[!0-9]*) exit 1 ;;
+            esac
+            trap restore_mode EXIT
+            if apply_mode "${'$'}mode"; then
+                printf 'ok\n'
+            else
+                printf 'error\n'
+            fi
+        done
+    """.trimIndent()
+}
+
+/** Returns the initial and target modes, or null if the current mode fits best. */
+internal fun selectMacDisplayMode(
+    listing: String,
+    targetWidth: Int,
+    targetHeight: Int,
+): MacDisplayAdjustment? {
     require(targetWidth > 0 && targetHeight > 0)
     val displayId = displayIdPattern.findAll(listing).singleOrNull()?.groupValues?.get(1)
         ?: throw IOException("自动适配需要 Mac 当前只有一个显示器")
@@ -38,5 +73,5 @@ internal fun selectMacDisplayMode(listing: String, targetWidth: Int, targetHeigh
         aspectError + 0.22 * areaError
     }.thenBy { it != current })
     if (best.width == current.width && best.height == current.height) return null
-    return "\"id:$displayId mode:${best.number} origin:(0,0) degree:$rotation\""
+    return MacDisplayAdjustment(displayId, rotation, current.number, best.number)
 }

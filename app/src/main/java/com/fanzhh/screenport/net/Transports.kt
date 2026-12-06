@@ -7,6 +7,7 @@ import com.fanzhh.screenport.data.SshAuth
 import net.schmizz.sshj.SSHClient
 import net.schmizz.sshj.connection.channel.direct.LocalPortForwarder
 import net.schmizz.sshj.connection.channel.direct.Parameters
+import net.schmizz.sshj.connection.channel.direct.Session
 import net.schmizz.sshj.transport.verification.HostKeyVerifier
 import java.io.Closeable
 import java.io.File
@@ -59,6 +60,8 @@ class SshTransport(
     private val cacheDir: File,
 ) : RfbTransport {
     @Volatile private var ssh: SSHClient? = null
+    private val displaySessionLock = Any()
+    private var displaySession: MacDisplaySession? = null
     private var forwarder: LocalPortForwarder? = null
     private var serverSocket: ServerSocket? = null
     private var targetSocket: Socket? = null
@@ -143,9 +146,51 @@ class SshTransport(
         }
 
         val adjustment = selectMacDisplayMode(runCommand("list"), width, height) ?: return
-        runCommand(adjustment)
+        val existing = synchronized(displaySessionLock) { displaySession }
+        val active = existing ?: openDisplaySession(client, adjustment)
+        active.apply(adjustment)
         if (selectMacDisplayMode(runCommand("list"), width, height) != null) {
             throw IOException("Mac 未应用目标分辨率，请检查显示器支持的模式")
+        }
+    }
+
+    private fun openDisplaySession(
+        client: SSHClient,
+        adjustment: MacDisplayAdjustment,
+    ): MacDisplaySession {
+        val channel = client.startSession()
+        try {
+            val command = channel.exec(adjustment.sessionCommand())
+            return synchronized(displaySessionLock) {
+                if (ssh !== client) throw IOException("SSH 已断开")
+                MacDisplaySession(command, adjustment).also { displaySession = it }
+            }
+        } catch (failure: Exception) {
+            runCatching { channel.close() }
+            throw failure
+        }
+    }
+
+    private class MacDisplaySession(
+        private val command: Session.Command,
+        private val original: MacDisplayAdjustment,
+    ) {
+        private val replies = command.inputStream.bufferedReader()
+
+        fun apply(adjustment: MacDisplayAdjustment) {
+            if (adjustment.displayId != original.displayId || adjustment.rotation != original.rotation) {
+                throw IOException("Mac 的显示器配置已变化，请重新连接后再调整")
+            }
+            command.outputStream.write("${adjustment.targetMode}\n".toByteArray(Charsets.US_ASCII))
+            command.outputStream.flush()
+            if (replies.readLine() != "ok") {
+                throw IOException("Mac 无法调整分辨率，请确认当前用户已登录桌面")
+            }
+        }
+
+        fun finish() {
+            command.outputStream.close()
+            command.join(5, TimeUnit.SECONDS)
         }
     }
 
@@ -171,14 +216,26 @@ class SshTransport(
     }
 
     override fun close() {
+        val (client, activeDisplay) = synchronized(displaySessionLock) {
+            (ssh to displaySession).also {
+                ssh = null
+                displaySession = null
+            }
+        }
         runCatching { targetSocket?.close() }
         runCatching { forwarder?.close() }
         runCatching { serverSocket?.close() }
-        runCatching { ssh?.disconnect() }
         targetSocket = null
         forwarder = null
         serverSocket = null
-        ssh = null
+        if (activeDisplay == null) {
+            runCatching { client?.disconnect() }
+        } else {
+            Thread({
+                runCatching { activeDisplay.finish() }
+                runCatching { client?.disconnect() }
+            }, "screenport-display-restore").start()
+        }
     }
 
     companion object {

@@ -18,7 +18,7 @@ class MacDisplayModeTest {
 
     @Test fun choosesSupportedPortraitModeAndPreservesMacDisplayRotation() {
         assertEquals(
-            "\"id:$displayId mode:2 origin:(0,0) degree:90\"",
+            MacDisplayAdjustment(displayId, "90", originalMode = 0, targetMode = 2),
             selectMacDisplayMode(listing, 720, 1440),
         )
     }
