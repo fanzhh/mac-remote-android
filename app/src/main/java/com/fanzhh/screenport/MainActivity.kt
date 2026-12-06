@@ -3,9 +3,11 @@ package com.fanzhh.screenport
 import android.app.PictureInPictureParams
 import android.content.pm.PackageManager
 import android.content.res.Configuration
+import android.graphics.Color
 import android.os.Bundle
 import android.util.Rational
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import com.fanzhh.screenport.ui.AppRoot
@@ -17,7 +19,10 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.light(Color.TRANSPARENT, 0xFFF5F8FC.toInt()),
+            navigationBarStyle = SystemBarStyle.light(Color.TRANSPARENT, 0xFFF5F8FC.toInt()),
+        )
         setContent {
             ScreenPortTheme {
                 AppRoot()

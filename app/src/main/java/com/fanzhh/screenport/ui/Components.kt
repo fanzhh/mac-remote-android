@@ -1,18 +1,18 @@
 package com.fanzhh.screenport.ui
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Computer
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -22,14 +22,15 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.text.KeyboardOptions
+import com.fanzhh.screenport.R
 import java.util.Locale
 
 @Composable
@@ -38,18 +39,13 @@ fun BrandMark(size: Int = 42) {
         Modifier
             .size(size.dp)
             .clip(RoundedCornerShape((size * 0.3f).dp))
-            .background(
-                Brush.linearGradient(
-                    listOf(Color(0xFF93ACFF), AccentDeep),
-                ),
-            ),
+            .background(Accent),
         contentAlignment = Alignment.Center,
     ) {
-        Icon(
-            Icons.Rounded.Computer,
+        Image(
+            painter = painterResource(R.drawable.ic_launcher_foreground),
             contentDescription = null,
-            tint = Color(0xFF07101F),
-            modifier = Modifier.size((size * 0.54f).dp),
+            modifier = Modifier.fillMaxSize(),
         )
     }
 }
@@ -79,7 +75,7 @@ fun SmallPill(
     text: String,
     modifier: Modifier = Modifier,
     color: Color = TextSecondary,
-    background: Color = Color(0x14222A38),
+    background: Color = PanelSoft,
 ) {
     Box(
         modifier
@@ -113,7 +109,7 @@ fun InfoRow(
             Modifier
                 .size(38.dp)
                 .clip(RoundedCornerShape(12.dp))
-                .background(Color(0x1A7C9AFF)),
+                .background(AccentSoft),
             contentAlignment = Alignment.Center,
         ) {
             Icon(icon, null, tint = Accent, modifier = Modifier.size(20.dp))
@@ -164,8 +160,8 @@ fun ScreenPortField(
         colors = OutlinedTextFieldDefaults.colors(
             focusedTextColor = TextPrimary,
             unfocusedTextColor = TextPrimary,
-            focusedContainerColor = Color(0x0FFFFFFF),
-            unfocusedContainerColor = Color(0x08FFFFFF),
+            focusedContainerColor = Panel,
+            unfocusedContainerColor = PageBackground,
             focusedBorderColor = Accent,
             unfocusedBorderColor = PanelBorder,
             cursorColor = Accent,

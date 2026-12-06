@@ -58,7 +58,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -346,8 +345,8 @@ fun EditorScreen(
                                 }
                             },
                             colors = SwitchDefaults.colors(
-                                checkedThumbColor = Color(0xFF081020),
-                                checkedTrackColor = Mint,
+                                checkedThumbColor = OnAccent,
+                                checkedTrackColor = Success,
                                 uncheckedThumbColor = TextTertiary,
                                 uncheckedTrackColor = PanelSoft,
                             ),
@@ -452,8 +451,8 @@ fun EditorScreen(
                                 Spacer(Modifier.weight(1f))
                                 SmallPill(
                                     if (sshKey.isBlank()) "未选择" else "已载入私钥",
-                                    color = if (sshKey.isBlank()) TextTertiary else Mint,
-                                    background = Color(0x1A5ADBC3),
+                                    color = if (sshKey.isBlank()) TextTertiary else Success,
+                                    background = SuccessSoft,
                                 )
                             }
                             Spacer(Modifier.height(10.dp))
@@ -506,8 +505,8 @@ fun EditorScreen(
                             checked = viewOnly,
                             onCheckedChange = { viewOnly = it },
                             colors = SwitchDefaults.colors(
-                                checkedThumbColor = Color(0xFF081020),
-                                checkedTrackColor = Peach,
+                                checkedThumbColor = OnAccent,
+                                checkedTrackColor = Warning,
                                 uncheckedThumbColor = TextTertiary,
                                 uncheckedTrackColor = PanelSoft,
                             ),
@@ -519,15 +518,15 @@ fun EditorScreen(
                     Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(16.dp))
-                        .background(Color(0x66141A26))
-                        .border(1.dp, Color(0x1FFFFFFF), RoundedCornerShape(16.dp))
+                        .background(Panel)
+                        .border(1.dp, PanelBorder, RoundedCornerShape(16.dp))
                         .padding(14.dp),
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(
                             Icons.Rounded.Info,
                             null,
-                            tint = Peach,
+                            tint = Warning,
                             modifier = Modifier.size(17.dp),
                         )
                         Spacer(Modifier.width(7.dp))
@@ -566,7 +565,7 @@ fun EditorScreen(
                     shape = RoundedCornerShape(16.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = Accent,
-                        contentColor = Color(0xFF081020),
+                        contentColor = OnAccent,
                     ),
                 ) {
                     Text(
@@ -626,7 +625,7 @@ private fun SectionCard(
         Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(20.dp))
-            .background(Color(0xCC141A26))
+            .background(Panel)
             .border(1.dp, PanelBorder, RoundedCornerShape(20.dp))
             .padding(16.dp),
     ) {
@@ -635,7 +634,7 @@ private fun SectionCard(
                 Modifier
                     .size(30.dp)
                     .clip(RoundedCornerShape(10.dp))
-                    .background(Color(0x1A7C9AFF)),
+                    .background(AccentSoft),
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(icon, null, tint = Accent, modifier = Modifier.size(16.dp))
@@ -657,10 +656,10 @@ private fun ChoiceChip(label: String, selected: Boolean, onClick: () -> Unit) {
     Box(
         Modifier
             .clip(RoundedCornerShape(11.dp))
-            .background(if (selected) Color(0x337C9AFF) else Color(0x10FFFFFF))
+            .background(if (selected) AccentSoft else PanelSoft)
             .border(
                 1.dp,
-                if (selected) Accent else Color(0x1FFFFFFF),
+                if (selected) Accent else PanelBorder,
                 RoundedCornerShape(11.dp),
             )
             .clickable(onClick = onClick)

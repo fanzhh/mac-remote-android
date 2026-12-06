@@ -98,7 +98,6 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.Path
@@ -274,7 +273,7 @@ fun SessionScreen(
         Modifier
             .fillMaxSize()
             .onSizeChanged { viewportSize = it }
-            .background(Color(0xFF05070B)),
+            .background(PageBackground),
     ) {
         Column(Modifier.fillMaxSize().imePadding()) {
             Box(
@@ -752,7 +751,7 @@ private fun RemoteCanvas(
             },
     ) {
         Canvas(Modifier.fillMaxSize()) {
-            drawRect(Color(0xFF05070B))
+            drawRect(PageBackground)
             val version = session.frameTick
             val bitmap = session.bitmap
             if (bitmap != null && version >= 0 && session.remoteWidth > 0) {
@@ -844,11 +843,7 @@ private fun TopBar(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .background(
-                Brush.verticalGradient(
-                    listOf(Color(0xF20A0E16), Color(0x000A0E16)),
-                ),
-            )
+            .background(Panel.copy(alpha = 0.97f))
             .statusBarsPadding()
             .padding(start = 4.dp, end = 4.dp, top = 2.dp, bottom = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -866,8 +861,8 @@ private fun TopBar(
             )
             Row(verticalAlignment = Alignment.CenterVertically) {
                 val dotColor = when (session.phase) {
-                    SessionPhase.CONNECTED -> Mint
-                    SessionPhase.CONNECTING -> Peach
+                    SessionPhase.CONNECTED -> Success
+                    SessionPhase.CONNECTING -> Warning
                     else -> Danger
                 }
                 Box(
@@ -900,7 +895,7 @@ private fun TopBar(
                     Icon(
                         Icons.Rounded.Lock,
                         contentDescription = "SSH 加密",
-                        tint = Mint,
+                        tint = Success,
                         modifier = Modifier.size(11.dp),
                     )
                 }
@@ -910,8 +905,8 @@ private fun TopBar(
         if (session.phase == SessionPhase.CONNECTED) {
             SmallPill(
                 text = "${session.framesPerSecond} fps",
-                color = Mint,
-                background = Color(0x1A5ADBC3),
+                color = Success,
+                background = SuccessSoft,
             )
             Spacer(Modifier.width(6.dp))
             SmallPill(
@@ -925,7 +920,7 @@ private fun TopBar(
             Icon(
                 Icons.Rounded.VisibilityOff,
                 contentDescription = "观察模式",
-                tint = Peach,
+                tint = Warning,
                 modifier = Modifier.size(17.dp),
             )
         }
@@ -1069,15 +1064,15 @@ private fun ControlBar(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(22.dp))
-            .background(Color(0xF0151B27))
-            .border(1.dp, Color(0x2EFFFFFF), RoundedCornerShape(22.dp))
+            .background(Panel)
+            .border(1.dp, PanelBorder, RoundedCornerShape(22.dp))
             .padding(horizontal = 8.dp, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(
             Modifier
                 .clip(RoundedCornerShape(14.dp))
-                .background(Color(0x1F7C9AFF))
+                .background(AccentSoft)
                 .clickable(onClick = onToggleMode)
                 .padding(horizontal = 12.dp, vertical = 9.dp),
         ) {
@@ -1107,7 +1102,7 @@ private fun ControlBar(
                 modifier = Modifier
                     .size(40.dp)
                     .clip(RoundedCornerShape(13.dp))
-                    .background(Color(0x14FFFFFF)),
+                    .background(PanelSoft),
             ) {
                 Icon(
                     Icons.Rounded.FitScreen,
@@ -1124,7 +1119,7 @@ private fun ControlBar(
             modifier = Modifier
                 .size(42.dp)
                 .clip(RoundedCornerShape(13.dp))
-                .background(Color(0x14FFFFFF)),
+                .background(PanelSoft),
         ) {
             Icon(
                 Icons.Rounded.Keyboard,
@@ -1150,7 +1145,7 @@ private fun BarButton(
     Row(
         Modifier
             .clip(RoundedCornerShape(13.dp))
-            .background(Color(0x14FFFFFF))
+            .background(PanelSoft)
             .clickable(onClick = onClick)
             .padding(horizontal = 11.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -1187,8 +1182,8 @@ private fun KeyboardPanel(
         Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(20.dp))
-            .background(Color(0xF0151B27))
-            .border(1.dp, Color(0x2EFFFFFF), RoundedCornerShape(20.dp))
+            .background(Panel)
+            .border(1.dp, PanelBorder, RoundedCornerShape(20.dp))
             .padding(10.dp),
     ) {
         Row(
@@ -1264,14 +1259,14 @@ private fun ModifierKey(label: String, active: Boolean, onClick: () -> Unit) {
     Box(
         Modifier
             .clip(RoundedCornerShape(10.dp))
-            .background(if (active) Accent else Color(0x14FFFFFF))
+            .background(if (active) Accent else PanelSoft)
             .clickable(onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 8.dp),
     ) {
         Text(
             label,
             style = MaterialTheme.typography.labelMedium,
-            color = if (active) Color(0xFF081020) else TextSecondary,
+            color = if (active) OnAccent else TextSecondary,
         )
     }
 }
@@ -1282,7 +1277,7 @@ private fun KeyCap(label: String, keysym: Int, onKey: (Int) -> Unit) {
         Modifier
             .widthIn(min = 40.dp)
             .clip(RoundedCornerShape(10.dp))
-            .background(Color(0x14FFFFFF))
+            .background(PanelSoft)
             .clickable { onKey(keysym) }
             .padding(horizontal = 10.dp, vertical = 9.dp),
         contentAlignment = Alignment.Center,
@@ -1300,7 +1295,7 @@ private fun ConnectingOverlay(session: SessionViewModel, onCancel: () -> Unit) {
     Box(
         Modifier
             .fillMaxSize()
-            .background(Color(0xE005080E)),
+            .background(PageBackground),
         contentAlignment = Alignment.Center,
     ) {
         Column(
@@ -1335,7 +1330,7 @@ private fun ConnectingOverlay(session: SessionViewModel, onCancel: () -> Unit) {
                 Text(
                     text = "SSH ${session.profile.sshEndpoint}",
                     style = MaterialTheme.typography.bodySmall,
-                    color = Mint,
+                    color = Success,
                 )
             }
             if (session.profile.authMode == AuthMode.AUTO) {
@@ -1357,7 +1352,7 @@ private fun ErrorOverlay(session: SessionViewModel, onRetry: () -> Unit, onBack:
     Box(
         Modifier
             .fillMaxSize()
-            .background(Color(0xF205080E)),
+            .background(PageBackground),
         contentAlignment = Alignment.Center,
     ) {
         Column(
@@ -1370,7 +1365,7 @@ private fun ErrorOverlay(session: SessionViewModel, onRetry: () -> Unit, onBack:
                 Modifier
                     .size(62.dp)
                     .clip(RoundedCornerShape(20.dp))
-                    .background(Color(0x26FF7A7A)),
+                    .background(DangerSoft),
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
@@ -1403,7 +1398,7 @@ private fun ErrorOverlay(session: SessionViewModel, onRetry: () -> Unit, onBack:
                     shape = RoundedCornerShape(13.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = Accent,
-                        contentColor = Color(0xFF081020),
+                        contentColor = OnAccent,
                     ),
                 ) { Text("重试") }
             }
@@ -1522,7 +1517,7 @@ private fun ShortcutsSheet(onShortcut: (Int, KeyModifiers) -> Unit) {
                         color = TextPrimary,
                         modifier = Modifier.weight(1f),
                     )
-                    SmallPill(item.detail, color = Accent, background = Color(0x1A7C9AFF))
+                    SmallPill(item.detail, color = Accent, background = AccentSoft)
                 }
             }
         }

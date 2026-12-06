@@ -5,49 +5,59 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Typography
-import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 
-val Night = Color(0xFF07090E)
-val NightElevated = Color(0xFF0C1017)
-val Panel = Color(0xFF121722)
-val PanelSoft = Color(0xFF171D29)
-val PanelBorder = Color(0xFF242C3B)
-val Accent = Color(0xFF7C9AFF)
-val AccentDeep = Color(0xFF4D6BE8)
-val Mint = Color(0xFF5ADBC3)
-val Peach = Color(0xFFFFB27A)
-val TextPrimary = Color(0xFFF3F6FB)
-val TextSecondary = Color(0xFF9BA7BA)
-val TextTertiary = Color(0xFF6D7A8F)
-val Danger = Color(0xFFFF7A7A)
+val PageBackground = Color(0xFFF5F8FC)
+val Panel = Color.White
+val PanelSoft = Color(0xFFEDF2F8)
+val PanelBorder = Color(0xFFD5DFEB)
+val Accent = Color(0xFF2457CF)
+val AccentSoft = Color(0xFFE7EFFF)
+val OnAccent = Color.White
+val Success = Color(0xFF08714E)
+val SuccessSoft = Color(0xFFE5F5ED)
+val Warning = Color(0xFF89500A)
+val WarningSoft = Color(0xFFFFF2DD)
+val TextPrimary = Color(0xFF17243B)
+val TextSecondary = Color(0xFF475773)
+val TextTertiary = Color(0xFF566783)
+val Danger = Color(0xFFAF263A)
+val DangerSoft = Color(0xFFFCECEF)
 
-private val ScreenPortColors = darkColorScheme(
+private val ScreenPortColors = lightColorScheme(
     primary = Accent,
-    onPrimary = Color(0xFF081020),
-    primaryContainer = Color(0xFF1C2A52),
-    onPrimaryContainer = Color(0xFFD9E1FF),
-    secondary = Mint,
-    onSecondary = Color(0xFF04201B),
-    tertiary = Peach,
-    onTertiary = Color(0xFF2A1404),
-    background = Night,
+    onPrimary = OnAccent,
+    primaryContainer = AccentSoft,
+    onPrimaryContainer = TextPrimary,
+    secondary = Success,
+    onSecondary = Color.White,
+    secondaryContainer = SuccessSoft,
+    onSecondaryContainer = Success,
+    tertiary = Warning,
+    onTertiary = Color.White,
+    tertiaryContainer = WarningSoft,
+    onTertiaryContainer = Warning,
+    background = PageBackground,
     onBackground = TextPrimary,
     surface = Panel,
     onSurface = TextPrimary,
     surfaceVariant = PanelSoft,
     onSurfaceVariant = TextSecondary,
-    outline = PanelBorder,
-    outlineVariant = Color(0xFF1A2130),
+    surfaceContainer = PanelSoft,
+    surfaceContainerHigh = PanelSoft,
+    surfaceContainerHighest = PanelSoft,
+    outline = TextTertiary,
+    outlineVariant = PanelBorder,
     error = Danger,
-    onError = Color(0xFF2A0505),
+    onError = Color.White,
+    errorContainer = DangerSoft,
+    onErrorContainer = Danger,
 )
 
 private val ScreenPortTypography = Typography(
@@ -115,26 +125,7 @@ fun ScreenPortTheme(content: @Composable () -> Unit) {
 
 @Composable
 fun ScreenPortBackground(content: @Composable () -> Unit) {
-    Box(
-        Modifier
-            .fillMaxSize()
-            .background(
-                Brush.verticalGradient(
-                    colors = listOf(Color(0xFF0C1019), Night, Color(0xFF06080C)),
-                ),
-            ),
-    ) {
-        Box(
-            Modifier
-                .fillMaxSize()
-                .background(
-                    Brush.radialGradient(
-                        colors = listOf(Color(0x337C9AFF), Color(0x00070A0F)),
-                        center = Offset(900f, -200f),
-                        radius = 1500f,
-                    ),
-                ),
-        )
+    Box(Modifier.fillMaxSize().background(PageBackground)) {
         content()
     }
 }

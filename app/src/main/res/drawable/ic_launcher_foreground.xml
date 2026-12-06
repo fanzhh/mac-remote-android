@@ -5,16 +5,25 @@
     android:viewportWidth="108"
     android:viewportHeight="108">
 
-    <!-- Screen -->
+    <!-- Desktop monitor and stand -->
     <path
-        android:fillColor="#6C8CFF"
-        android:pathData="M30,36 L78,36 A7,7 0 0 1 85,43 L85,67 A7,7 0 0 1 78,74 L30,74 A7,7 0 0 1 23,67 L23,43 A7,7 0 0 1 30,36 Z" />
-    <path
-        android:fillColor="#0B0D12"
-        android:pathData="M30,42 L78,42 L78,68 L30,68 Z" />
+        android:pathData="M62,65 H33 A4,4 0 0 1 29,61 V39 A4,4 0 0 1 33,35 H68 A4,4 0 0 1 72,39 V45 M50,65 V73 M42,73 H60"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="4"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
 
-    <!-- Cursor -->
+    <!-- Handset overlaps the desktop -->
     <path
+        android:pathData="M69,48 H78 A4,4 0 0 1 82,52 V74 A4,4 0 0 1 78,78 H69 A4,4 0 0 1 65,74 V52 A4,4 0 0 1 69,48 Z"
+        android:fillColor="#CFE1FF"
+        android:strokeColor="#2457CF"
+        android:strokeWidth="3" />
+    <path
+        android:pathData="M72,72 H75 M47,45 L47,55 L50,52 L55,52 Z"
         android:fillColor="#FFFFFF"
-        android:pathData="M49,47 L49,64 L53.2,60 L56.4,66.5 L59.2,65.1 L56.1,58.8 L61.8,58.4 Z" />
+        android:strokeColor="#2457CF"
+        android:strokeWidth="1.5"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
 </vector>
