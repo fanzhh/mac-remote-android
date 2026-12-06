@@ -1,4 +1,4 @@
-package com.qoder.ferrydroid.ui
+package com.fanzhh.screenport.ui
 
 import android.widget.Toast
 
@@ -67,9 +67,9 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.qoder.ferrydroid.data.HostProfile
-import com.qoder.ferrydroid.data.SshAuth
-import com.qoder.ferrydroid.protocol.AuthMode
+import com.fanzhh.screenport.data.HostProfile
+import com.fanzhh.screenport.data.SshAuth
+import com.fanzhh.screenport.protocol.AuthMode
 
 @Composable
 fun EditorScreen(
@@ -173,7 +173,7 @@ fun EditorScreen(
         )
     }
 
-    FerryBackground {
+    ScreenPortBackground {
         Column(Modifier.fillMaxSize()) {
             Row(
                 Modifier
@@ -213,7 +213,7 @@ fun EditorScreen(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 SectionCard("这台 Mac", Icons.Rounded.Computer) {
-                    FerryField(
+                    ScreenPortField(
                         value = name,
                         onValueChange = { name = it },
                         label = "名称（可选）",
@@ -222,14 +222,14 @@ fun EditorScreen(
                     )
                     Spacer(Modifier.height(10.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        FerryField(
+                        ScreenPortField(
                             value = host,
                             onValueChange = { host = it },
                             label = "地址",
                             placeholder = "192.168.1.20 或 mac.local",
                             modifier = Modifier.weight(1.6f),
                         )
-                        FerryField(
+                        ScreenPortField(
                             value = portText,
                             onValueChange = { portText = it.filter(Char::isDigit).take(5) },
                             label = "端口",
@@ -278,7 +278,7 @@ fun EditorScreen(
                     if (authMode != AuthMode.NONE) {
                         Spacer(Modifier.height(12.dp))
                         if (authMode != AuthMode.VNC_PASSWORD) {
-                            FerryField(
+                            ScreenPortField(
                                 value = username,
                                 onValueChange = { username = it },
                                 label = "Mac 用户名",
@@ -290,7 +290,7 @@ fun EditorScreen(
                             )
                             Spacer(Modifier.height(10.dp))
                         }
-                        FerryField(
+                        ScreenPortField(
                             value = password,
                             onValueChange = { password = it },
                             label = if (authMode == AuthMode.VNC_PASSWORD) "VNC 密码" else "Mac 登录密码",
@@ -355,14 +355,14 @@ fun EditorScreen(
                     if (sshEnabled) {
                         Spacer(Modifier.height(13.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            FerryField(
+                            ScreenPortField(
                                 value = sshHost,
                                 onValueChange = { sshHost = it },
                                 label = "SSH 主机（可选）",
                                 placeholder = "默认为上面的地址",
                                 modifier = Modifier.weight(1.6f),
                             )
-                            FerryField(
+                            ScreenPortField(
                                 value = sshPortText,
                                 onValueChange = { sshPortText = it.filter(Char::isDigit).take(5) },
                                 label = "SSH 端口",
@@ -374,7 +374,7 @@ fun EditorScreen(
                             )
                         }
                         Spacer(Modifier.height(10.dp))
-                        FerryField(
+                        ScreenPortField(
                             value = sshUser,
                             onValueChange = { sshUser = it },
                             label = "SSH 用户名",
@@ -392,7 +392,7 @@ fun EditorScreen(
                         }
                         Spacer(Modifier.height(10.dp))
                         if (sshAuth == SshAuth.PASSWORD) {
-                            FerryField(
+                            ScreenPortField(
                                 value = sshPassword,
                                 onValueChange = { sshPassword = it },
                                 label = "SSH 密码",
@@ -414,7 +414,7 @@ fun EditorScreen(
                                 },
                             )
                         } else {
-                            FerryField(
+                            ScreenPortField(
                                 value = sshKey,
                                 onValueChange = { sshKey = it },
                                 label = "SSH 私钥",
@@ -445,7 +445,7 @@ fun EditorScreen(
                                 )
                             }
                             Spacer(Modifier.height(10.dp))
-                            FerryField(
+                            ScreenPortField(
                                 value = sshPassword,
                                 onValueChange = { sshPassword = it },
                                 label = "私钥口令（可选）",

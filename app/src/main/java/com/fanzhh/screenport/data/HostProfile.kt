@@ -1,6 +1,6 @@
-package com.qoder.ferrydroid.data
+package com.fanzhh.screenport.data
 
-import com.qoder.ferrydroid.protocol.AuthMode
+import com.fanzhh.screenport.protocol.AuthMode
 import java.util.UUID
 
 enum class SshAuth { PASSWORD, PRIVATE_KEY }

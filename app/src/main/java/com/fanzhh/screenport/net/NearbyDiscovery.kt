@@ -1,4 +1,4 @@
-package com.qoder.ferrydroid.net
+package com.fanzhh.screenport.net
 
 import android.content.Context
 import android.net.nsd.NsdManager
@@ -150,7 +150,7 @@ class NearbyDiscovery(context: Context) {
         if (multicastLock != null) return
         runCatching {
             val wifi = appContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager ?: return
-            multicastLock = wifi.createMulticastLock("ferry-mdns").apply {
+            multicastLock = wifi.createMulticastLock("screenport-mdns").apply {
                 setReferenceCounted(false)
                 acquire()
             }

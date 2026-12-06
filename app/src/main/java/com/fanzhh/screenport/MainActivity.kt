@@ -1,4 +1,4 @@
-package com.qoder.ferrydroid
+package com.fanzhh.screenport
 
 import android.app.PictureInPictureParams
 import android.content.pm.PackageManager
@@ -8,9 +8,9 @@ import android.util.Rational
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import com.qoder.ferrydroid.ui.AppRoot
-import com.qoder.ferrydroid.ui.FerryTheme
-import com.qoder.ferrydroid.ui.SessionWindowState
+import com.fanzhh.screenport.ui.AppRoot
+import com.fanzhh.screenport.ui.ScreenPortTheme
+import com.fanzhh.screenport.ui.SessionWindowState
 import kotlin.math.roundToInt
 
 class MainActivity : ComponentActivity() {
@@ -19,7 +19,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
-            FerryTheme {
+            ScreenPortTheme {
                 AppRoot()
             }
         }

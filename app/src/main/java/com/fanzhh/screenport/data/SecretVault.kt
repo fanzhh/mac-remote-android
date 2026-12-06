@@ -1,4 +1,4 @@
-package com.qoder.ferrydroid.data
+package com.fanzhh.screenport.data
 
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
@@ -15,7 +15,7 @@ import javax.crypto.spec.GCMParameterSpec
  * treats the stored secret as empty.
  */
 class SecretVault {
-    private val keyAlias = "ferry.secret.v1"
+    private val keyAlias = "screenport.secret.v1"
     private val transformation = "AES/GCM/NoPadding"
 
     @Synchronized

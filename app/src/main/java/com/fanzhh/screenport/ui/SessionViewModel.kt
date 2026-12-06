@@ -1,4 +1,4 @@
-package com.qoder.ferrydroid.ui
+package com.fanzhh.screenport.ui
 
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -14,20 +14,20 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import com.qoder.ferrydroid.data.AppSettings
-import com.qoder.ferrydroid.data.HostProfile
-import com.qoder.ferrydroid.data.ProfileStore
-import com.qoder.ferrydroid.net.createTransport
-import com.qoder.ferrydroid.net.RfbTransport
-import com.qoder.ferrydroid.protocol.AuthMode
-import com.qoder.ferrydroid.protocol.CountingInputStream
-import com.qoder.ferrydroid.protocol.Credentials
-import com.qoder.ferrydroid.protocol.DirtyRect
-import com.qoder.ferrydroid.protocol.KeyModifiers
-import com.qoder.ferrydroid.protocol.RfbCallbacks
-import com.qoder.ferrydroid.protocol.RfbClient
-import com.qoder.ferrydroid.protocol.RfbException
-import com.qoder.ferrydroid.protocol.X11Keys
+import com.fanzhh.screenport.data.AppSettings
+import com.fanzhh.screenport.data.HostProfile
+import com.fanzhh.screenport.data.ProfileStore
+import com.fanzhh.screenport.net.createTransport
+import com.fanzhh.screenport.net.RfbTransport
+import com.fanzhh.screenport.protocol.AuthMode
+import com.fanzhh.screenport.protocol.CountingInputStream
+import com.fanzhh.screenport.protocol.Credentials
+import com.fanzhh.screenport.protocol.DirtyRect
+import com.fanzhh.screenport.protocol.KeyModifiers
+import com.fanzhh.screenport.protocol.RfbCallbacks
+import com.fanzhh.screenport.protocol.RfbClient
+import com.fanzhh.screenport.protocol.RfbException
+import com.fanzhh.screenport.protocol.X11Keys
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -66,7 +66,7 @@ class SessionViewModel(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val mainHandler = Handler(Looper.getMainLooper())
     private val inputExecutor = Executors.newSingleThreadExecutor { runnable ->
-        Thread(runnable, "ferry-input").apply { isDaemon = true }
+        Thread(runnable, "screenport-input").apply { isDaemon = true }
     }
 
     private var job: Job? = null

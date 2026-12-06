@@ -14,5 +14,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "FerryDroid"
+rootProject.name = "ScreenPort"
 include(":app")

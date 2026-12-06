@@ -1,7 +1,7 @@
-package com.qoder.ferrydroid.data
+package com.fanzhh.screenport.data
 
 import android.content.Context
-import com.qoder.ferrydroid.protocol.AuthMode
+import com.fanzhh.screenport.protocol.AuthMode
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -10,7 +10,7 @@ import org.json.JSONObject
  * touching SharedPreferences; hosts are stored as a JSON array.
  */
 class ProfileStore(context: Context) {
-    private val prefs = context.applicationContext.getSharedPreferences("ferry_droid", Context.MODE_PRIVATE)
+    private val prefs = context.applicationContext.getSharedPreferences("screenport", Context.MODE_PRIVATE)
     private val vault = SecretVault()
     private val lock = Any()
 

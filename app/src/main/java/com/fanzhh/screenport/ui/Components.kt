@@ -1,4 +1,4 @@
-package com.qoder.ferrydroid.ui
+package com.fanzhh.screenport.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -135,7 +135,7 @@ fun InfoRow(
 }
 
 @Composable
-fun FerryField(
+fun ScreenPortField(
     value: String,
     onValueChange: (String) -> Unit,
     label: String,

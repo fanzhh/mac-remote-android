@@ -1,4 +1,4 @@
-package com.qoder.ferrydroid.ui
+package com.fanzhh.screenport.ui
 
 import android.Manifest
 import android.content.pm.PackageManager
@@ -14,10 +14,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.ContextCompat
-import com.qoder.ferrydroid.MainActivity
-import com.qoder.ferrydroid.data.HostProfile
-import com.qoder.ferrydroid.data.ProfileStore
-import com.qoder.ferrydroid.net.NearbyDiscovery
+import com.fanzhh.screenport.MainActivity
+import com.fanzhh.screenport.data.HostProfile
+import com.fanzhh.screenport.data.ProfileStore
+import com.fanzhh.screenport.net.NearbyDiscovery
 
 private sealed interface Screen {
     data object Home : Screen

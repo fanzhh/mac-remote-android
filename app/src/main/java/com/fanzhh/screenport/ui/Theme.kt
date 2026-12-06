@@ -1,4 +1,4 @@
-package com.qoder.ferrydroid.ui
+package com.fanzhh.screenport.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -29,7 +29,7 @@ val TextSecondary = Color(0xFF9BA7BA)
 val TextTertiary = Color(0xFF6D7A8F)
 val Danger = Color(0xFFFF7A7A)
 
-private val FerryColors = darkColorScheme(
+private val ScreenPortColors = darkColorScheme(
     primary = Accent,
     onPrimary = Color(0xFF081020),
     primaryContainer = Color(0xFF1C2A52),
@@ -50,7 +50,7 @@ private val FerryColors = darkColorScheme(
     onError = Color(0xFF2A0505),
 )
 
-private val FerryTypography = Typography(
+private val ScreenPortTypography = Typography(
     displaySmall = TextStyle(
         fontWeight = FontWeight.Bold,
         fontSize = 38.sp,
@@ -105,16 +105,16 @@ private val FerryTypography = Typography(
 )
 
 @Composable
-fun FerryTheme(content: @Composable () -> Unit) {
+fun ScreenPortTheme(content: @Composable () -> Unit) {
     MaterialTheme(
-        colorScheme = FerryColors,
-        typography = FerryTypography,
+        colorScheme = ScreenPortColors,
+        typography = ScreenPortTypography,
         content = content,
     )
 }
 
 @Composable
-fun FerryBackground(content: @Composable () -> Unit) {
+fun ScreenPortBackground(content: @Composable () -> Unit) {
     Box(
         Modifier
             .fillMaxSize()

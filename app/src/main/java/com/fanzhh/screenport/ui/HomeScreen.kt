@@ -1,4 +1,4 @@
-package com.qoder.ferrydroid.ui
+package com.fanzhh.screenport.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -77,11 +77,11 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.qoder.ferrydroid.data.AppSettings
-import com.qoder.ferrydroid.data.HostProfile
-import com.qoder.ferrydroid.data.SshAuth
-import com.qoder.ferrydroid.net.NearbyHost
-import com.qoder.ferrydroid.protocol.AuthMode
+import com.fanzhh.screenport.data.AppSettings
+import com.fanzhh.screenport.data.HostProfile
+import com.fanzhh.screenport.data.SshAuth
+import com.fanzhh.screenport.net.NearbyHost
+import com.fanzhh.screenport.protocol.AuthMode
 
 @Composable
 fun HomeScreen(
@@ -125,7 +125,7 @@ fun HomeScreen(
             }
         },
     ) { scaffoldPadding ->
-        FerryBackground {
+        ScreenPortBackground {
             LazyColumn(
                 modifier = Modifier
                     .fillMaxSize()
@@ -255,7 +255,7 @@ private fun HomeHeader(onSettings: () -> Unit) {
         Spacer(Modifier.width(13.dp))
         Column(Modifier.weight(1f)) {
             Text(
-                "Ferry Droid",
+                "ScreenPort",
                 style = MaterialTheme.typography.headlineMedium,
                 color = TextPrimary,
             )
@@ -676,7 +676,7 @@ private fun CredentialDialog(
                 )
                 Spacer(Modifier.height(14.dp))
                 if (needsUsername) {
-                    FerryField(
+                    ScreenPortField(
                         value = username,
                         onValueChange = { username = it },
                         label = "Mac 用户名",
@@ -689,7 +689,7 @@ private fun CredentialDialog(
                     Spacer(Modifier.height(10.dp))
                 }
                 if (host.authMode != AuthMode.NONE) {
-                    FerryField(
+                    ScreenPortField(
                         value = password,
                         onValueChange = { password = it },
                         label = if (host.authMode == AuthMode.VNC_PASSWORD) "VNC 密码" else "Mac 登录密码",
@@ -712,7 +712,7 @@ private fun CredentialDialog(
                     Spacer(Modifier.height(10.dp))
                 }
                 if (needsSshPassword) {
-                    FerryField(
+                    ScreenPortField(
                         value = sshPassword,
                         onValueChange = { sshPassword = it },
                         label = "SSH 密码",
@@ -830,7 +830,7 @@ private fun SettingsDialog(
                 HorizontalDivider(color = PanelBorder)
                 Spacer(Modifier.height(12.dp))
                 Text(
-                    "Ferry Droid 1.0.0\n" +
+                    "ScreenPort 1.0.0\n" +
                         "RFB 3.8 · Apple ARD 认证 · VNC 密码 · ZRLE · SSH 隧道\n\n" +
                         "凭据由 Android Keystore AES-GCM 加密后保存在本机；SSH 主机密钥采用首次信任并固定（TOFU）。",
                     style = MaterialTheme.typography.labelSmall,

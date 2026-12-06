@@ -5,11 +5,11 @@ plugins {
 }
 
 android {
-    namespace = "com.qoder.ferrydroid"
+    namespace = "com.fanzhh.screenport"
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "com.qoder.ferrydroid"
+        applicationId = "com.fanzhh.screenport"
         minSdk = 26
         targetSdk = 35
         versionCode = 1
@@ -67,7 +67,7 @@ dependencies {
     implementation("androidx.compose.material:material-icons-extended")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
 
-    // SSH tunnel (same role as Ferry's SSH transport)
+    // SSH tunnel for encrypting the RFB session
     implementation("com.hierynomus:sshj:0.38.0")
     implementation("org.bouncycastle:bcprov-jdk18on:1.78.1")
     implementation("org.bouncycastle:bcpkix-jdk18on:1.78.1")

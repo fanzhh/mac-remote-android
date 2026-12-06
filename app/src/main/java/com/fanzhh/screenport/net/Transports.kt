@@ -1,9 +1,9 @@
-package com.qoder.ferrydroid.net
+package com.fanzhh.screenport.net
 
 import android.util.Base64
-import com.qoder.ferrydroid.data.HostProfile
-import com.qoder.ferrydroid.data.ProfileStore
-import com.qoder.ferrydroid.data.SshAuth
+import com.fanzhh.screenport.data.HostProfile
+import com.fanzhh.screenport.data.ProfileStore
+import com.fanzhh.screenport.data.SshAuth
 import net.schmizz.sshj.SSHClient
 import net.schmizz.sshj.connection.channel.direct.LocalPortForwarder
 import net.schmizz.sshj.connection.channel.direct.Parameters
@@ -49,7 +49,7 @@ class DirectTransport(
 
 /**
  * Opens an SSH connection and a loopback port forward to the Mac's screen
- * sharing port, mirroring Ferry's encrypted transport. Host keys use trust on
+ * sharing port, mirroring macOS screen-sharing encryption. Host keys use trust on
  * first use and are pinned afterwards.
  */
 class SshTransport(
@@ -83,7 +83,7 @@ class SshTransport(
             }
             SshAuth.PRIVATE_KEY -> {
                 if (profile.sshKey.isBlank()) throw IOException("请粘贴或导入 SSH 私钥")
-                val keyFile = File.createTempFile("ferry_key_", ".pem", cacheDir)
+                val keyFile = File.createTempFile("screenport_key_", ".pem", cacheDir)
                 try {
                     keyFile.writeText(profile.sshKey)
                     val provider = if (profile.sshPassword.isBlank()) {
@@ -110,7 +110,7 @@ class SshTransport(
         forwarder = localForwarder
         Thread({
             runCatching { localForwarder.listen() }
-        }, "ferry-ssh-forward").apply {
+        }, "screenport-ssh-forward").apply {
             isDaemon = true
             start()
         }

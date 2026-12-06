@@ -1,43 +1,36 @@
-# Ferry Droid
+# ScreenPort
 
-Ferry Droid 是一个面向 Android 手机 / 平板的 macOS 远程桌面客户端，参考 [Ferry](https://apps.apple.com/cn/app/ferry/id6833728061) 的使用方式实现：通过 macOS 自带的“屏幕共享”连接家中的 Mac，支持 Apple 账户认证、SSH 隧道、触控板 / 直接点按、外接键盘、剪贴板同步与画中画。
+ScreenPort 是一个面向 Android 手机 / 平板的 macOS 远程桌面客户端：通过 macOS 自带的“屏幕共享”连接家中的 Mac，支持 Apple 账户认证、SSH 隧道、触控板 / 直接点按、外接键盘、剪贴板同步与画中画。
 
-- 应用包名：`com.qoder.ferrydroid`
+- 应用包名：`com.fanzhh.screenport`
 - 版本：1.0.0（versionCode 1）
 - 最低系统：Android 8.0（API 26），目标 API 35
 - 技术栈：Kotlin + Jetpack Compose（Material 3）+ 自研 RFB 客户端 + sshj
 
-## 功能对照
+## 功能
 
-| 能力 | 本应用 | 说明 |
+| 能力 | 状态 | 说明 |
 | --- | --- | --- |
-| macOS 屏幕共享（RFB/ARD） | ✅ | RFB 3.3 / 3.7 / 3.8；Raw、CopyRect、DesktopSize、ZRLE 编码 |
-| Apple 账户认证 | ✅ | 安全类型 30（DH + MD5 + AES-128-ECB），与 libvncclient 的 `HandleARDAuth` 线格式一致 |
-| VNC 密码认证 | ✅ | 经典 16 字节 DES challenge/response |
-| 无认证 | ✅ | 仅限明确允许的服务器 |
-| SSH 加密隧道 | ✅ | 密码 / 私钥认证，本地端口转发；主机指纹 TOFU 固定 |
-| Bonjour 自动发现 | ✅ | `_rfb._tcp.`，也支持手动输入地址 / 端口 |
-| 触控板模式 | ✅ | 单指移动光标、轻点左键、双指点按右键、双指滚动、捏合缩放 |
-| 直接点按模式 | ✅ | 点击即远端点击，拖动即按下拖动；双指滚动 / 右键 |
-| 屏幕适配 / 缩放平移 | ✅ | 适合屏幕、放大、缩小；画布内手势平移 |
-| 屏幕键盘工具条 | ✅ | ⌃⌥⌘⇧ 粘滞、Esc/Tab/方向/⌫/⏎、F1–F12、快捷键面板 |
-| 外接硬件键盘 | ✅ | 完整键位映射、修饰键引用计数；不拦截系统级组合键 |
-| 文本输入（含中文） | ✅ | 逐字 keysym 输入，或写入远端剪贴板后发送 ⌘V |
-| 剪贴板同步 | ✅ | 文本双向同步，可在会话中或设置中开关 |
-| 观察模式 | ✅ | 仅观看，不发送鼠标 / 键盘事件 |
-| 画中画（PiP） | ✅ | 离开应用自动进入（可关闭），也可手动进入 |
-| 保持屏幕常亮 / 沉浸式 | ✅ | 可在设置中开关 |
-| 多主机配置管理 | ✅ | 名称、地址、端口、认证方式、SSH、观察模式 |
-| 凭据加密存储 | ✅ | Android Keystore AES-GCM，`allowBackup=false` |
-| 虚拟显示器 | ❌ | 依赖 macOS 私有能力，未实现 |
-| 文件传输 | ❌ | 未实现 |
-| iCloud / 云端同步 | ❌ | 配置仅保存在本机；可用系统备份以外的方案自行迁移 |
-| 快捷指令（Shortcuts）集成 | ❌ | 未实现 |
-| Tailscale 目录 | ❌ | 无内置集成；可手动填写 Tailscale IP 连接 |
-| 多显示器切换 | ❌ | 仅使用服务器默认 framebuffer |
-| 音频 / 剪贴板图片 / 文件 | ❌ | 仅文本剪贴板 |
+| macOS 屏幕共享（RFB/ARD） | 支持 | RFB 3.3 / 3.7 / 3.8；Raw、CopyRect、DesktopSize、ZRLE 编码 |
+| Apple 账户认证 | 支持 | 安全类型 30（DH + MD5 + AES-128-ECB），与 libvncclient 的 `HandleARDAuth` 线格式一致 |
+| VNC 密码认证 | 支持 | 经典 16 字节 DES challenge/response |
+| 无认证 | 支持 | 仅限明确允许的服务器 |
+| SSH 加密隧道 | 支持 | 密码 / 私钥认证，本地端口转发；主机指纹 TOFU 固定 |
+| Bonjour 自动发现 | 支持 | `_rfb._tcp.`，也支持手动输入地址 / 端口 |
+| 触控板模式 | 支持 | 单指移动光标、轻点左键、双指点按右键、双指滚动、捏合缩放 |
+| 直接点按模式 | 支持 | 点击即远端点击，拖动即按下拖动；双指滚动 / 右键 |
+| 屏幕适配 / 缩放平移 | 支持 | 适合屏幕、放大、缩小；画布内手势平移 |
+| 屏幕键盘工具条 | 支持 | ⌃⌥⌘⇧ 粘滞、Esc/Tab/方向/⌫/⏎、F1–F12、快捷键面板 |
+| 外接硬件键盘 | 支持 | 完整键位映射、修饰键引用计数；不拦截系统级组合键 |
+| 文本输入（含中文） | 支持 | 逐字 keysym 输入，或写入远端剪贴板后发送 ⌘V |
+| 剪贴板同步 | 支持 | 文本双向同步，可在会话中或设置中开关 |
+| 观察模式 | 支持 | 仅观看，不发送鼠标 / 键盘事件 |
+| 画中画（PiP） | 支持 | 离开应用自动进入（可关闭），也可手动进入 |
+| 保持屏幕常亮 / 沉浸式 | 支持 | 可在设置中开关 |
+| 多主机配置管理 | 支持 | 名称、地址、端口、认证方式、SSH、观察模式 |
+| 凭据加密存储 | 支持 | Android Keystore AES-GCM，`allowBackup=false` |
 
-> 说明：Ferry 的流畅度部分来自 macOS 专有实现；本应用使用标准 RFB + ZRLE，局域网体验良好，广域网下建议开启 SSH 压缩并保证上行带宽。
+暂未实现：虚拟显示器、文件传输、云同步、快捷指令集成、Tailscale 目录、多显示器切换、音频、图片 / 文件剪贴板、外接鼠标按键与滚轮。
 
 ## macOS 准备
 
@@ -54,7 +47,7 @@ Ferry Droid 是一个面向 Android 手机 / 平板的 macOS 远程桌面客户�
 ### 直接安装
 
 ```bash
-adb install -r app-debug.apk
+adb install -r screenport-1.0.0-debug.apk
 ```
 
 或在手机上允许“安装未知来源应用”后点击 APK 安装。当前交付的是 debug 签名包，适合自用测试；上架或长期分发请自行配置 release 签名。
@@ -111,7 +104,7 @@ echo "sdk.dir=/path/to/Android/Sdk" > local.properties
 ## 已知限制
 
 - 仅支持一种 framebuffer / 单个桌面；未实现虚拟显示器、多显示器切换。
-- 未实现 Ferry 的文件传输、iCloud 同步、快捷指令、Tailscale 目录。
+- 未实现文件传输、云同步、快捷指令、Tailscale 目录。
 - 剪贴板仅同步文本，不同步图片或文件。
 - 无音频。
 - 未处理外接鼠标的按键 / 滚轮事件（外接键盘可用）。
@@ -122,7 +115,7 @@ echo "sdk.dir=/path/to/Android/Sdk" > local.properties
 ## 项目结构
 
 ```
-app/src/main/java/com/qoder/ferrydroid/
+app/src/main/java/com/fanzhh/screenport/
 ├── MainActivity.kt            # 入口、画中画生命周期
 ├── data/                      # 主机配置、Keystore 加密存储
 ├── net/                       # RFB / SSH 传输、Bonjour 发现
@@ -130,7 +123,7 @@ app/src/main/java/com/qoder/ferrydroid/
 └── ui/                        # Compose：主页、编辑器、会话、设置
 ```
 
-协议测试位于 `app/src/test/java/com/qoder/ferrydroid/protocol/`，覆盖：
+协议测试位于 `app/src/test/java/com/fanzhh/screenport/protocol/`，覆盖：
 
 - RFB 3.8 握手 / 认证 / SetPixelFormat / 帧更新（含 Raw、CopyRect、DesktopSize）
 - Apple ARD 认证（DH、MD5、AES-128-ECB、用户名密码布局）
@@ -149,4 +142,4 @@ app/src/main/java/com/qoder/ferrydroid/
 
 ## 许可
 
-本项目仅为个人远程访问自用实现。Ferry 是独立开发者的产品，本项目与其无关联，也未使用其代码或资源。macOS、Apple Remote Desktop 为 Apple Inc. 的商标。
+本项目为个人远程访问自用实现。macOS、Apple Remote Desktop 为 Apple Inc. 的商标。

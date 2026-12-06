@@ -1,4 +1,4 @@
-package com.qoder.ferrydroid.ui
+package com.fanzhh.screenport.ui
 
 import android.app.Activity
 import android.content.Context
@@ -109,9 +109,9 @@ import androidx.compose.ui.window.Dialog
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
-import com.qoder.ferrydroid.protocol.AuthMode
-import com.qoder.ferrydroid.protocol.KeyModifiers
-import com.qoder.ferrydroid.protocol.X11Keys
+import com.fanzhh.screenport.protocol.AuthMode
+import com.fanzhh.screenport.protocol.KeyModifiers
+import com.fanzhh.screenport.protocol.X11Keys
 import kotlin.math.abs
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -132,7 +132,7 @@ fun SessionScreen(
     val context = LocalContext.current
     val activity = remember(context) { context.findActivity() }
     val transform = remember { ViewTransform() }
-    var mode by remember { mutableStateOf(com.qoder.ferrydroid.data.SessionMode.TOUCHPAD) }
+    var mode by remember { mutableStateOf(com.fanzhh.screenport.data.SessionMode.TOUCHPAD) }
     var keyboardVisible by remember { mutableStateOf(false) }
     var shortcutsVisible by remember { mutableStateOf(false) }
     var textDialogVisible by remember { mutableStateOf(false) }
@@ -273,10 +273,10 @@ fun SessionScreen(
                     ControlBar(
                         mode = mode,
                         onToggleMode = {
-                            mode = if (mode == com.qoder.ferrydroid.data.SessionMode.TOUCHPAD) {
-                                com.qoder.ferrydroid.data.SessionMode.DIRECT
+                            mode = if (mode == com.fanzhh.screenport.data.SessionMode.TOUCHPAD) {
+                                com.fanzhh.screenport.data.SessionMode.DIRECT
                             } else {
-                                com.qoder.ferrydroid.data.SessionMode.TOUCHPAD
+                                com.fanzhh.screenport.data.SessionMode.TOUCHPAD
                             }
                         },
                         keyboardVisible = keyboardVisible,
@@ -383,7 +383,7 @@ fun SessionScreen(
 @Composable
 private fun RemoteCanvas(
     session: SessionViewModel,
-    mode: com.qoder.ferrydroid.data.SessionMode,
+    mode: com.fanzhh.screenport.data.SessionMode,
     viewOnly: Boolean,
     transform: ViewTransform,
     modifier: Modifier = Modifier,
@@ -469,7 +469,7 @@ private fun RemoteCanvas(
                     return@pointerInput
                 }
 
-                if (mode == com.qoder.ferrydroid.data.SessionMode.TOUCHPAD) {
+                if (mode == com.fanzhh.screenport.data.SessionMode.TOUCHPAD) {
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)
                         down.consume()
@@ -691,7 +691,7 @@ private fun RemoteCanvas(
                     )
                 }
 
-                if (mode == com.qoder.ferrydroid.data.SessionMode.TOUCHPAD &&
+                if (mode == com.fanzhh.screenport.data.SessionMode.TOUCHPAD &&
                     session.phase == SessionPhase.CONNECTED
                 ) {
                     val cx = left + session.cursorX * baseScale
@@ -931,7 +931,7 @@ private fun TopBar(
 
 @Composable
 private fun ControlBar(
-    mode: com.qoder.ferrydroid.data.SessionMode,
+    mode: com.fanzhh.screenport.data.SessionMode,
     onToggleMode: () -> Unit,
     keyboardVisible: Boolean,
     onToggleKeyboard: () -> Unit,
@@ -965,7 +965,7 @@ private fun ControlBar(
                 )
                 Spacer(Modifier.width(6.dp))
                 Text(
-                    if (mode == com.qoder.ferrydroid.data.SessionMode.TOUCHPAD) "触控板" else "直接操作",
+                    if (mode == com.fanzhh.screenport.data.SessionMode.TOUCHPAD) "触控板" else "直接操作",
                     style = MaterialTheme.typography.labelMedium,
                     color = TextPrimary,
                 )
