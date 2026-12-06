@@ -40,6 +40,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.io.IOException
+import java.io.EOFException
 import java.net.ConnectException
 import java.net.NoRouteToHostException
 import java.net.Socket
@@ -279,7 +280,14 @@ class SessionViewModel(
                         callbacks = callbacks,
                     )
                     rfb = newClient
-                    newClient.connect()
+                    try {
+                        newClient.connect()
+                    } catch (failure: EOFException) {
+                        if (!profile.sshEnabled) throw failure
+                        throw RfbException(
+                            "SSH 已登录，但 Mac 的屏幕共享连接提前关闭。请检查屏幕共享是否已开启、端口 ${profile.port} 是否正确，以及 SSH 服务是否允许端口转发。",
+                        )
+                    }
                     stageOnMain("等待首帧画面…")
                     newClient
                 }

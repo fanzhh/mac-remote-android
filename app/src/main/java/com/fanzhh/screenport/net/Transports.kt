@@ -102,14 +102,10 @@ class SshTransport(
             }
         }
 
-        val localServer = ServerSocket(0, 50, InetAddress.getLoopbackAddress())
+        val loopback = InetAddress.getLoopbackAddress()
+        val localServer = ServerSocket(0, 50, loopback)
         serverSocket = localServer
-        val parameters = Parameters(
-            "127.0.0.1",
-            profile.port,
-            "127.0.0.1",
-            localServer.localPort,
-        )
+        val parameters = screenSharingForwardParameters(loopback, localServer.localPort, profile.port)
         val localForwarder = client.newLocalPortForwarder(parameters, localServer)
         forwarder = localForwarder
         Thread({
@@ -122,7 +118,7 @@ class SshTransport(
         val socket = Socket()
         socket.tcpNoDelay = true
         socket.connect(
-            InetSocketAddress(InetAddress.getLoopbackAddress(), localServer.localPort),
+            InetSocketAddress(loopback, localServer.localPort),
             CONNECT_TIMEOUT_MS,
         )
         targetSocket = socket
@@ -242,6 +238,12 @@ class SshTransport(
         private const val CONNECT_TIMEOUT_MS = 15_000
     }
 }
+
+internal fun screenSharingForwardParameters(
+    phoneLoopback: InetAddress,
+    phonePort: Int,
+    macScreenSharingPort: Int,
+): Parameters = Parameters(phoneLoopback.hostAddress, phonePort, "127.0.0.1", macScreenSharingPort)
 
 fun createTransport(profile: HostProfile, store: ProfileStore, cacheDir: File): RfbTransport {
     return if (profile.sshEnabled) {
