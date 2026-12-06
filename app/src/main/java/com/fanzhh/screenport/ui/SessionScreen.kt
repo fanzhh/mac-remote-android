@@ -23,8 +23,12 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -145,6 +149,7 @@ fun SessionScreen(
     val transform = remember { ViewTransform() }
     var mode by remember { mutableStateOf(com.fanzhh.screenport.data.SessionMode.TOUCHPAD) }
     var keyboardVisible by remember { mutableStateOf(false) }
+    var toolbarVisible by rememberSaveable { mutableStateOf(true) }
     var shortcutsVisible by remember { mutableStateOf(false) }
     var inputText by rememberSaveable { mutableStateOf("") }
     val keyboard = LocalSoftwareKeyboardController.current
@@ -275,85 +280,114 @@ fun SessionScreen(
             .onSizeChanged { viewportSize = it }
             .background(PageBackground),
     ) {
-        Column(Modifier.fillMaxSize().imePadding()) {
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .weight(1f)
-                    .clipToBounds()
-                    .focusRequester(focusRequester)
-                    .onPreviewKeyEvent { event -> session.handleHardwareKey(event.nativeKeyEvent) }
-                    .focusable(),
-            ) {
-                RemoteCanvas(
-                    session = session,
-                    mode = mode,
-                    viewOnly = session.viewOnly,
-                    transform = transform,
-                    modifier = Modifier.fillMaxSize(),
-                )
+        Box(
+            Modifier
+                .fillMaxSize()
+                .clipToBounds()
+                .focusRequester(focusRequester)
+                .onPreviewKeyEvent { event -> session.handleHardwareKey(event.nativeKeyEvent) }
+                .focusable(),
+        ) {
+            RemoteCanvas(
+                session = session,
+                mode = mode,
+                viewOnly = session.viewOnly,
+                transform = transform,
+                modifier = Modifier.fillMaxSize(),
+            )
 
-                if (!inPip) {
-                    TopBar(
-                        session = session,
-                        modifier = Modifier.align(Alignment.TopCenter),
-                        menuExpanded = menuExpanded,
-                        onMenuExpandedChange = { menuExpanded = it },
-                        onBack = { requestExit() },
-                        onToggleViewOnly = { session.toggleViewOnly() },
-                        onClipboardSync = { session.updateClipboardSync(!session.clipboardSync) },
-                        onRefresh = { session.requestFullFrame() },
-                        onEnterPip = onEnterPip,
-                        onDisconnect = { requestExit() },
-                        onFitScreen = {
+            if (!inPip && toolbarVisible) {
+                TopBar(
+                    session = session,
+                    modifier = Modifier.align(Alignment.TopCenter),
+                    menuExpanded = menuExpanded,
+                    onMenuExpandedChange = { menuExpanded = it },
+                    keyboardVisible = keyboardVisible,
+                    onToggleKeyboard = {
+                        if (!session.viewOnly) {
+                            shortcutsVisible = false
+                            keyboardVisible = !keyboardVisible
+                        }
+                    },
+                    onHideToolbar = { toolbarVisible = false },
+                    onBack = { requestExit() },
+                    onToggleViewOnly = { session.toggleViewOnly() },
+                    onClipboardSync = { session.updateClipboardSync(!session.clipboardSync) },
+                    onRefresh = { session.requestFullFrame() },
+                    onEnterPip = onEnterPip,
+                    onDisconnect = { requestExit() },
+                    onFitScreen = {
+                        transform.zoom = 1f
+                        transform.pan = Offset.Zero
+                    },
+                    adaptMacDisplay = adaptMacDisplay,
+                    viewportSize = viewportSize,
+                    onToggleMacDisplay = { adaptMacDisplay = !adaptMacDisplay },
+                    onZoomIn = {
+                        transform.zoom = (transform.zoom * 1.35f).coerceIn(1f, 6f)
+                    },
+                    onZoomOut = {
+                        transform.zoom = (transform.zoom / 1.35f).coerceIn(1f, 6f)
+                        if (transform.zoom <= 1.01f) transform.pan = Offset.Zero
+                    },
+                )
+            }
+
+            if (!inPip && !toolbarVisible) {
+                Box(
+                    Modifier
+                        .align(Alignment.TopEnd)
+                        .statusBarsPadding()
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                ) {
+                    IconButton(
+                        onClick = { toolbarVisible = true },
+                        modifier = Modifier
+                            .size(38.dp)
+                            .clip(RoundedCornerShape(50))
+                            .background(Panel.copy(alpha = 0.72f)),
+                    ) {
+                        Icon(
+                            Icons.Rounded.MoreVert,
+                            contentDescription = "显示工具栏",
+                            tint = TextPrimary,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                }
+            }
+
+            if (!inPip && session.phase == SessionPhase.CONNECTED && !keyboardVisible) {
+                Box(
+                    Modifier
+                        .align(Alignment.BottomCenter)
+                        .navigationBarsPadding()
+                        .padding(horizontal = 10.dp, vertical = 10.dp),
+                ) {
+                    ControlBar(
+                        mode = mode,
+                        onToggleMode = {
+                            mode = if (mode == com.fanzhh.screenport.data.SessionMode.TOUCHPAD) {
+                                com.fanzhh.screenport.data.SessionMode.DIRECT
+                            } else {
+                                com.fanzhh.screenport.data.SessionMode.TOUCHPAD
+                            }
+                        },
+                        keyboardEnabled = !session.viewOnly,
+                        onToggleKeyboard = {
+                            if (!session.viewOnly) {
+                                shortcutsVisible = false
+                                keyboardVisible = true
+                            }
+                        },
+                        onLeftClick = { session.click(1) },
+                        onRightClick = { session.click(4) },
+                        zoom = transform.zoom,
+                        onFit = {
                             transform.zoom = 1f
                             transform.pan = Offset.Zero
                         },
-                        adaptMacDisplay = adaptMacDisplay,
-                        viewportSize = viewportSize,
-                        onToggleMacDisplay = { adaptMacDisplay = !adaptMacDisplay },
-                        onZoomIn = {
-                            transform.zoom = (transform.zoom * 1.35f).coerceIn(1f, 6f)
-                        },
-                        onZoomOut = {
-                            transform.zoom = (transform.zoom / 1.35f).coerceIn(1f, 6f)
-                            if (transform.zoom <= 1.01f) transform.pan = Offset.Zero
-                        },
                     )
-
-                    if (session.phase == SessionPhase.CONNECTED && !keyboardVisible) {
-                        Box(
-                            Modifier
-                                .align(Alignment.BottomCenter)
-                                .navigationBarsPadding()
-                                .padding(horizontal = 10.dp, vertical = 10.dp),
-                        ) {
-                            ControlBar(
-                                mode = mode,
-                                onToggleMode = {
-                                    mode = if (mode == com.fanzhh.screenport.data.SessionMode.TOUCHPAD) {
-                                        com.fanzhh.screenport.data.SessionMode.DIRECT
-                                    } else {
-                                        com.fanzhh.screenport.data.SessionMode.TOUCHPAD
-                                    }
-                                },
-                                keyboardEnabled = !session.viewOnly,
-                                onToggleKeyboard = {
-                                    if (!session.viewOnly) {
-                                        shortcutsVisible = false
-                                        keyboardVisible = true
-                                    }
-                                },
-                                onLeftClick = { session.click(1) },
-                                onRightClick = { session.click(4) },
-                                zoom = transform.zoom,
-                                onFit = {
-                                    transform.zoom = 1f
-                                    transform.pan = Offset.Zero
-                                },
-                            )
-                        }
-                    }
                 }
             }
 
@@ -365,9 +399,15 @@ fun SessionScreen(
                 }
                 Column(
                     Modifier
+                        .align(Alignment.BottomCenter)
                         .fillMaxWidth()
-                        .background(Panel)
-                        .navigationBarsPadding()
+                        .windowInsetsPadding(
+                            WindowInsets.safeDrawing.only(
+                                WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal,
+                            ),
+                        )
+                        .clip(RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp))
+                        .background(Panel.copy(alpha = 0.85f))
                         .padding(horizontal = 10.dp, vertical = 4.dp),
                 ) {
                     if (!imeVisible) {
@@ -827,6 +867,9 @@ private fun TopBar(
     modifier: Modifier = Modifier,
     menuExpanded: Boolean,
     onMenuExpandedChange: (Boolean) -> Unit,
+    keyboardVisible: Boolean,
+    onToggleKeyboard: () -> Unit,
+    onHideToolbar: () -> Unit,
     onBack: () -> Unit,
     onToggleViewOnly: () -> Unit,
     onClipboardSync: () -> Unit,
@@ -843,7 +886,7 @@ private fun TopBar(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .background(Panel.copy(alpha = 0.97f))
+            .background(Panel.copy(alpha = 0.72f))
             .statusBarsPadding()
             .padding(start = 4.dp, end = 4.dp, top = 2.dp, bottom = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -935,6 +978,19 @@ private fun TopBar(
                 containerColor = PanelSoft,
             ) {
                 DropdownMenuItem(
+                    text = { Text(if (keyboardVisible) "隐藏键盘" else "显示键盘") },
+                    leadingIcon = {
+                        Icon(
+                            if (keyboardVisible) Icons.Rounded.KeyboardHide else Icons.Rounded.Keyboard,
+                            contentDescription = null,
+                        )
+                    },
+                    onClick = {
+                        onMenuExpandedChange(false)
+                        onToggleKeyboard()
+                    },
+                )
+                DropdownMenuItem(
                     text = { Text("查看观察模式") },
                     leadingIcon = {
                         Icon(
@@ -1019,6 +1075,14 @@ private fun TopBar(
                     onClick = {
                         onMenuExpandedChange(false)
                         onRefresh()
+                    },
+                )
+                DropdownMenuItem(
+                    text = { Text("隐藏顶部工具栏") },
+                    leadingIcon = { Icon(Icons.Rounded.VisibilityOff, contentDescription = null) },
+                    onClick = {
+                        onMenuExpandedChange(false)
+                        onHideToolbar()
                     },
                 )
                 if (onEnterPip != null) {
