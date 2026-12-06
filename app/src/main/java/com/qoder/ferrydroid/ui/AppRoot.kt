@@ -1,0 +1,154 @@
+package com.qoder.ferrydroid.ui
+
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
+import androidx.core.content.ContextCompat
+import com.qoder.ferrydroid.MainActivity
+import com.qoder.ferrydroid.data.HostProfile
+import com.qoder.ferrydroid.data.ProfileStore
+import com.qoder.ferrydroid.net.NearbyDiscovery
+
+private sealed interface Screen {
+    data object Home : Screen
+    data class Editor(val draft: HostProfile?) : Screen
+    data class Session(val host: HostProfile) : Screen
+}
+
+@Composable
+fun AppRoot() {
+    val context = LocalContext.current
+    val store = remember { ProfileStore(context) }
+    var hosts by remember { mutableStateOf(store.loadHosts()) }
+    var settings by remember { mutableStateOf(store.loadSettings()) }
+    var screen by remember { mutableStateOf<Screen>(Screen.Home) }
+
+    val discovery = remember { NearbyDiscovery(context) }
+    val nearby by discovery.services.collectAsState()
+    val scanning by discovery.scanning.collectAsState()
+    val discoveryError by discovery.error.collectAsState()
+
+    val discoveryPermission = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        Manifest.permission.NEARBY_WIFI_DEVICES
+    } else {
+        Manifest.permission.ACCESS_FINE_LOCATION
+    }
+    val permissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        if (granted) {
+            discovery.start()
+        } else {
+            discovery.error.value = "需要附近设备权限才能扫描局域网。请在系统设置中允许后重试。"
+        }
+    }
+
+    fun hasDiscoveryPermission(): Boolean {
+        return ContextCompat.checkSelfPermission(context, discoveryPermission) ==
+            PackageManager.PERMISSION_GRANTED
+    }
+
+    fun startDiscovery() {
+        if (hasDiscoveryPermission()) {
+            discovery.start()
+        } else {
+            permissionLauncher.launch(discoveryPermission)
+        }
+    }
+
+    val atHome = screen is Screen.Home
+    DisposableEffect(atHome) {
+        if (atHome && hasDiscoveryPermission()) discovery.start()
+        onDispose { discovery.stop() }
+    }
+
+    when (val current = screen) {
+        Screen.Home -> HomeScreen(
+            hosts = hosts,
+            settings = settings,
+            nearby = nearby,
+            scanning = scanning,
+            discoveryError = discoveryError,
+            onToggleScan = { enabled ->
+                if (enabled) {
+                    startDiscovery()
+                } else {
+                    discovery.stop()
+                }
+            },
+            onConnect = { host, rememberCredentials ->
+                if (rememberCredentials) hosts = store.upsert(host)
+                screen = Screen.Session(host)
+            },
+            onEdit = { host -> screen = Screen.Editor(host) },
+            onDelete = { host -> hosts = store.delete(host.id) },
+            onAdd = { screen = Screen.Editor(null) },
+            onAddNearby = { found ->
+                val existing = hosts.firstOrNull {
+                    it.host.equals(found.host, ignoreCase = true) && it.port == found.port
+                }
+                screen = Screen.Editor(
+                    existing ?: HostProfile(
+                        name = found.name,
+                        host = found.host,
+                        port = found.port,
+                    ),
+                )
+            },
+            onSaveSettings = { updated ->
+                settings = updated
+                store.saveSettings(updated)
+            },
+        )
+
+        is Screen.Editor -> EditorScreen(
+            initial = current.draft,
+            onBack = { screen = Screen.Home },
+            onSave = { profile ->
+                hosts = store.upsert(profile)
+                screen = Screen.Home
+            },
+            onDelete = current.draft?.let { draft ->
+                {
+                    hosts = store.delete(draft.id)
+                    screen = Screen.Home
+                }
+            },
+        )
+
+        is Screen.Session -> {
+            val session = remember(current.host) {
+                SessionViewModel(context, current.host, store, settings)
+            }
+            val supportsPip = remember {
+                context.packageManager.hasSystemFeature(
+                    android.content.pm.PackageManager.FEATURE_PICTURE_IN_PICTURE,
+                )
+            }
+            SessionScreen(
+                session = session,
+                onExit = {
+                    hosts = store.loadHosts()
+                    screen = Screen.Home
+                },
+                onEnterPip = if (supportsPip) {
+                    {
+                        (context.findActivity() as? MainActivity)?.enterSessionPip()
+                    }
+                } else {
+                    null
+                },
+            )
+        }
+    }
+}

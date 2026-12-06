@@ -1,0 +1,130 @@
+package com.qoder.ferrydroid.data
+
+import android.content.Context
+import com.qoder.ferrydroid.protocol.AuthMode
+import org.json.JSONArray
+import org.json.JSONObject
+
+/**
+ * Profile persistence. Passwords/keys are encrypted with [SecretVault] before
+ * touching SharedPreferences; hosts are stored as a JSON array.
+ */
+class ProfileStore(context: Context) {
+    private val prefs = context.applicationContext.getSharedPreferences("ferry_droid", Context.MODE_PRIVATE)
+    private val vault = SecretVault()
+    private val lock = Any()
+
+    fun loadHosts(): List<HostProfile> = synchronized(lock) {
+        val raw = prefs.getString(KEY_HOSTS, null) ?: return emptyList()
+        val array = runCatching { JSONArray(raw) }.getOrNull() ?: return emptyList()
+        buildList {
+            for (index in 0 until array.length()) {
+                val obj = array.optJSONObject(index) ?: continue
+                runCatching { parseHost(obj) }.getOrNull()?.let(::add)
+            }
+        }
+    }
+
+    fun saveHosts(hosts: List<HostProfile>) = synchronized(lock) {
+        val array = JSONArray()
+        hosts.forEach { array.put(serializeHost(it)) }
+        prefs.edit().putString(KEY_HOSTS, array.toString()).apply()
+    }
+
+    fun upsert(host: HostProfile): List<HostProfile> = synchronized(lock) {
+        val hosts = loadHosts().toMutableList()
+        val index = hosts.indexOfFirst { it.id == host.id }
+        if (index >= 0) hosts[index] = host else hosts.add(host)
+        saveHosts(hosts)
+        hosts
+    }
+
+    fun delete(id: String): List<HostProfile> = synchronized(lock) {
+        val all = loadHosts()
+        val target = all.firstOrNull { it.id == id }
+        val hosts = all.filterNot { it.id == id }
+        if (target != null && target.sshEnabled) {
+            // Allow a re-added host to re-pin its key (e.g. after a clean macOS install).
+            prefs.edit().remove(hostKeyName(target.sshHost, target.sshPort)).apply()
+        }
+        saveHosts(hosts)
+        hosts
+    }
+
+    fun loadSettings(): AppSettings {
+        return AppSettings(
+            clipboardSync = prefs.getBoolean(KEY_CLIPBOARD, true),
+            pictureInPicture = prefs.getBoolean(KEY_PIP, true),
+            keepScreenOn = prefs.getBoolean(KEY_KEEP_AWAKE, true),
+        )
+    }
+
+    fun saveSettings(settings: AppSettings) {
+        prefs.edit()
+            .putBoolean(KEY_CLIPBOARD, settings.clipboardSync)
+            .putBoolean(KEY_PIP, settings.pictureInPicture)
+            .putBoolean(KEY_KEEP_AWAKE, settings.keepScreenOn)
+            .apply()
+    }
+
+    fun sshHostKeyFingerprint(host: String, port: Int): String? {
+        return prefs.getString(hostKeyName(host, port), null)
+    }
+
+    fun saveSshHostKeyFingerprint(host: String, port: Int, fingerprint: String) {
+        prefs.edit().putString(hostKeyName(host, port), fingerprint).apply()
+    }
+
+    private fun hostKeyName(host: String, port: Int): String {
+        return "ssh_hostkey_${host.replace(':', '_')}_$port"
+    }
+
+    private fun serializeHost(host: HostProfile): JSONObject = JSONObject().apply {
+        put("id", host.id)
+        put("name", host.name)
+        put("host", host.host)
+        put("port", host.port)
+        put("username", host.username)
+        put("password", vault.encrypt(host.password))
+        put("authMode", host.authMode.name)
+        put("viewOnly", host.viewOnly)
+        put("sshEnabled", host.sshEnabled)
+        put("sshHost", host.sshHost)
+        put("sshPort", host.sshPort)
+        put("sshUser", host.sshUser)
+        put("sshAuth", host.sshAuth.name)
+        put("sshPassword", vault.encrypt(host.sshPassword))
+        put("sshKey", vault.encrypt(host.sshKey))
+    }
+
+    private fun parseHost(obj: JSONObject): HostProfile {
+        val authMode = runCatching { AuthMode.valueOf(obj.optString("authMode", "AUTO")) }
+            .getOrDefault(AuthMode.AUTO)
+        val sshAuth = runCatching { SshAuth.valueOf(obj.optString("sshAuth", "PASSWORD")) }
+            .getOrDefault(SshAuth.PASSWORD)
+        return HostProfile(
+            id = obj.optString("id").ifBlank { java.util.UUID.randomUUID().toString() },
+            name = obj.optString("name"),
+            host = obj.optString("host"),
+            port = obj.optInt("port", 5900),
+            username = obj.optString("username"),
+            password = vault.decrypt(obj.optString("password")),
+            authMode = authMode,
+            viewOnly = obj.optBoolean("viewOnly", false),
+            sshEnabled = obj.optBoolean("sshEnabled", false),
+            sshHost = obj.optString("sshHost"),
+            sshPort = obj.optInt("sshPort", 22),
+            sshUser = obj.optString("sshUser"),
+            sshAuth = sshAuth,
+            sshPassword = vault.decrypt(obj.optString("sshPassword")),
+            sshKey = vault.decrypt(obj.optString("sshKey")),
+        )
+    }
+
+    companion object {
+        private const val KEY_HOSTS = "hosts_v1"
+        private const val KEY_CLIPBOARD = "clipboard_sync"
+        private const val KEY_PIP = "picture_in_picture"
+        private const val KEY_KEEP_AWAKE = "keep_screen_on"
+    }
+}

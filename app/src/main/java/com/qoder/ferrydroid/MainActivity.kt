@@ -1,0 +1,58 @@
+package com.qoder.ferrydroid
+
+import android.app.PictureInPictureParams
+import android.content.pm.PackageManager
+import android.content.res.Configuration
+import android.os.Bundle
+import android.util.Rational
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import com.qoder.ferrydroid.ui.AppRoot
+import com.qoder.ferrydroid.ui.FerryTheme
+import com.qoder.ferrydroid.ui.SessionWindowState
+import kotlin.math.roundToInt
+
+class MainActivity : ComponentActivity() {
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        setContent {
+            FerryTheme {
+                AppRoot()
+            }
+        }
+    }
+
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        if (SessionWindowState.active &&
+            SessionWindowState.autoPip &&
+            !isInPictureInPictureMode
+        ) {
+            enterSessionPip()
+        }
+    }
+
+    override fun onPictureInPictureModeChanged(
+        isInPictureInPictureMode: Boolean,
+        newConfig: Configuration,
+    ) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        SessionWindowState.inPip = isInPictureInPictureMode
+    }
+
+    /** Called from the session menu and from [onUserLeaveHint]. */
+    fun enterSessionPip() {
+        if (isInPictureInPictureMode) return
+        if (!packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)) return
+        val ratio = SessionWindowState.aspectRatio
+            .takeIf { it.isFinite() && it > 0f } ?: 1.6f
+        val numerator = (ratio * 1000f).roundToInt().coerceIn(420, 2390)
+        val params = PictureInPictureParams.Builder()
+            .setAspectRatio(Rational(numerator, 1000))
+            .build()
+        runCatching { enterPictureInPictureMode(params) }
+    }
+}

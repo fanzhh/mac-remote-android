@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Screen -->
+    <path
+        android:fillColor="#6C8CFF"
+        android:pathData="M30,36 L78,36 A7,7 0 0 1 85,43 L85,67 A7,7 0 0 1 78,74 L30,74 A7,7 0 0 1 23,67 L23,43 A7,7 0 0 1 30,36 Z" />
+    <path
+        android:fillColor="#0B0D12"
+        android:pathData="M30,42 L78,42 L78,68 L30,68 Z" />
+
+    <!-- Cursor -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M49,47 L49,64 L53.2,60 L56.4,66.5 L59.2,65.1 L56.1,58.8 L61.8,58.4 Z" />
+
+    <!-- Ferry hull -->
+    <path
+        android:fillColor="#57D6BE"
+        android:pathData="M24,78 L84,78 L77,88 L31,88 Z" />
+    <path
+        android:strokeColor="#57D6BE"
+        android:strokeWidth="3"
+        android:strokeLineCap="round"
+        android:pathData="M38,84 L70,84" />
+    <path
+        android:fillColor="#57D6BE"
+        android:pathData="M54,60 L54,72 M54,62 L61,67 L54,70 Z" />
+</vector>
