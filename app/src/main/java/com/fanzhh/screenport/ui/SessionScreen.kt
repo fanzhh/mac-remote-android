@@ -59,6 +59,8 @@ import androidx.compose.material.icons.rounded.Keyboard
 import androidx.compose.material.icons.rounded.KeyboardHide
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.DragIndicator
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.PictureInPictureAlt
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.TextFields
@@ -154,6 +156,7 @@ fun SessionScreen(
     val keyboard = LocalSoftwareKeyboardController.current
     var exitConfirmVisible by remember { mutableStateOf(false) }
     var railPopup by remember { mutableStateOf<String?>(null) }
+    var railExpanded by remember { mutableStateOf(false) }
     var kbOffset by remember { mutableStateOf(Offset.Zero) }
     var kbPanelSize by remember { mutableStateOf(IntSize.Zero) }
     var sticky by remember { mutableStateOf(KeyModifiers()) }
@@ -238,9 +241,9 @@ fun SessionScreen(
         if (session.phase == SessionPhase.CLOSED) onExit()
     }
 
-    LaunchedEffect(session.phase, keyboardVisible, inPip, railPopup, shortcutsVisible) {
+    LaunchedEffect(session.phase, keyboardVisible, inPip, railPopup, railExpanded, shortcutsVisible) {
         if (session.phase == SessionPhase.CONNECTED &&
-            !keyboardVisible && !inPip && railPopup == null && !shortcutsVisible
+            !keyboardVisible && !inPip && railPopup == null && !railExpanded && !shortcutsVisible
         ) {
             runCatching { focusRequester.requestFocus() }
         }
@@ -267,6 +270,10 @@ fun SessionScreen(
     BackHandler {
         if (railPopup != null) {
             railPopup = null
+            return@BackHandler
+        }
+        if (railExpanded) {
+            railExpanded = false
             return@BackHandler
         }
         if (keyboardVisible) {
@@ -303,10 +310,6 @@ fun SessionScreen(
 
             if (!inPip && keyboardVisible && !session.viewOnly && session.phase == SessionPhase.CONNECTED) {
                 val inputFocus = remember { FocusRequester() }
-                LaunchedEffect(Unit) {
-                    inputFocus.requestFocus()
-                    keyboard?.show()
-                }
                 val maxUp = (viewportSize.height - kbPanelSize.height).toFloat()
                 Column(
                     Modifier
@@ -321,23 +324,28 @@ fun SessionScreen(
                         .background(Panel.copy(alpha = 0.85f))
                         .onSizeChanged { kbPanelSize = it }
                         .offset { IntOffset(kbOffset.x.roundToInt(), kbOffset.y.roundToInt()) }
-                        .pointerInput(Unit) {
-                            detectDragGestures(onDrag = { change, drag ->
-                                change.consume()
-                                val nextY = (kbOffset.y + drag.y).coerceIn(-maxUp.coerceAtLeast(0f), 0f)
-                                kbOffset = Offset(kbOffset.x, nextY)
-                            })
-                        }
                         .padding(horizontal = 10.dp, vertical = 4.dp),
                 ) {
                     Box(
                         Modifier
                             .align(Alignment.CenterHorizontally)
-                            .padding(vertical = 3.dp)
-                            .size(width = 40.dp, height = 4.dp)
-                            .clip(RoundedCornerShape(50))
-                            .background(TextTertiary.copy(alpha = 0.55f)),
-                    )
+                            .padding(vertical = 2.dp)
+                            .pointerInput(Unit) {
+                                detectDragGestures(onDrag = { change, drag ->
+                                    change.consume()
+                                    val nextY = (kbOffset.y + drag.y).coerceIn(-maxUp.coerceAtLeast(0f), 0f)
+                                    kbOffset = Offset(kbOffset.x, nextY)
+                                })
+                            },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            Icons.Rounded.DragIndicator,
+                            contentDescription = "拖动调整位置",
+                            tint = TextTertiary,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
                     if (!imeVisible) {
                         KeyboardPanel(
                             sticky = sticky,
@@ -375,8 +383,15 @@ fun SessionScreen(
                 }
             }
 
-            if (!inPip && railPopup != null) {
-                Box(Modifier.matchParentSize().clickable { railPopup = null })
+            if (!inPip && (railPopup != null || railExpanded)) {
+                Box(
+                    Modifier
+                        .matchParentSize()
+                        .clickable {
+                            railPopup = null
+                            railExpanded = false
+                        },
+                )
             }
 
             if (!inPip && railPopup != null) {
@@ -582,65 +597,95 @@ fun SessionScreen(
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     RailIcon(
-                        icon = Icons.Rounded.ArrowBack,
-                        contentDescription = "退出会话",
-                        onClick = { requestExit() },
-                    )
-                    RailIcon(
-                        icon = Icons.Rounded.Keyboard,
-                        contentDescription = "键盘",
-                        active = keyboardVisible,
-                        enabled = !session.viewOnly,
+                        icon = Icons.Rounded.Tune,
+                        contentDescription = if (railExpanded) "收起控制栏" else "展开控制栏",
+                        active = railExpanded,
                         onClick = {
-                            if (!session.viewOnly) {
-                                shortcutsVisible = false
+                            if (railPopup != null) {
                                 railPopup = null
-                                keyboardVisible = !keyboardVisible
+                            } else {
+                                railExpanded = !railExpanded
                             }
                         },
                     )
-                    RailIcon(
-                        icon = Icons.Rounded.TouchApp,
-                        contentDescription = "指针控制",
-                        active = railPopup == "pointer",
-                        onClick = { railPopup = if (railPopup == "pointer") null else "pointer" },
-                    )
-                    RailIcon(
-                        icon = Icons.Rounded.FitScreen,
-                        contentDescription = "缩放",
-                        active = railPopup == "zoom",
-                        onClick = { railPopup = if (railPopup == "zoom") null else "zoom" },
-                    )
-                    RailIcon(
-                        icon = Icons.Rounded.Refresh,
-                        contentDescription = "刷新画面",
-                        onClick = { session.requestFullFrame() },
-                    )
-                    RailIcon(
-                        icon = if (session.viewOnly) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
-                        contentDescription = "观察模式",
-                        active = session.viewOnly,
-                        onClick = { session.toggleViewOnly() },
-                    )
-                    RailIcon(
-                        icon = Icons.Rounded.ContentPaste,
-                        contentDescription = "剪贴板同步",
-                        active = session.clipboardSync,
-                        onClick = { session.updateClipboardSync(!session.clipboardSync) },
-                    )
-                    if (onEnterPip != null) {
+                    if (railExpanded) {
                         RailIcon(
-                            icon = Icons.Rounded.PictureInPictureAlt,
-                            contentDescription = "画中画",
-                            onClick = { onEnterPip() },
+                            icon = Icons.Rounded.ArrowBack,
+                            contentDescription = "退出会话",
+                            onClick = {
+                                railExpanded = false
+                                requestExit()
+                            },
+                        )
+                        RailIcon(
+                            icon = Icons.Rounded.Keyboard,
+                            contentDescription = "键盘",
+                            active = keyboardVisible,
+                            enabled = !session.viewOnly,
+                            onClick = {
+                                if (!session.viewOnly) {
+                                    shortcutsVisible = false
+                                    railPopup = null
+                                    railExpanded = false
+                                    if (keyboardVisible) closeKeyboard() else keyboardVisible = true
+                                }
+                            },
+                        )
+                        RailIcon(
+                            icon = Icons.Rounded.TouchApp,
+                            contentDescription = "指针控制",
+                            active = railPopup == "pointer",
+                            onClick = { railPopup = if (railPopup == "pointer") null else "pointer" },
+                        )
+                        RailIcon(
+                            icon = Icons.Rounded.FitScreen,
+                            contentDescription = "缩放",
+                            active = railPopup == "zoom",
+                            onClick = { railPopup = if (railPopup == "zoom") null else "zoom" },
+                        )
+                        RailIcon(
+                            icon = Icons.Rounded.Refresh,
+                            contentDescription = "刷新画面",
+                            onClick = {
+                                railExpanded = false
+                                session.requestFullFrame()
+                            },
+                        )
+                        RailIcon(
+                            icon = if (session.viewOnly) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                            contentDescription = "观察模式",
+                            active = session.viewOnly,
+                            onClick = {
+                                railExpanded = false
+                                session.toggleViewOnly()
+                            },
+                        )
+                        RailIcon(
+                            icon = Icons.Rounded.ContentPaste,
+                            contentDescription = "剪贴板同步",
+                            active = session.clipboardSync,
+                            onClick = {
+                                railExpanded = false
+                                session.updateClipboardSync(!session.clipboardSync)
+                            },
+                        )
+                        if (onEnterPip != null) {
+                            RailIcon(
+                                icon = Icons.Rounded.PictureInPictureAlt,
+                                contentDescription = "画中画",
+                                onClick = {
+                                    railExpanded = false
+                                    onEnterPip()
+                                },
+                            )
+                        }
+                        RailIcon(
+                            icon = Icons.Rounded.MoreVert,
+                            contentDescription = "更多",
+                            active = railPopup == "menu",
+                            onClick = { railPopup = if (railPopup == "menu") null else "menu" },
                         )
                     }
-                    RailIcon(
-                        icon = Icons.Rounded.MoreVert,
-                        contentDescription = "更多",
-                        active = railPopup == "menu",
-                        onClick = { railPopup = if (railPopup == "menu") null else "menu" },
-                    )
                 }
             }
         }
