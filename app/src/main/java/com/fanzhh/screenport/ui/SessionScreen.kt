@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
 import android.view.WindowManager
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -21,6 +22,9 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -32,6 +36,8 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -70,7 +76,6 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -82,14 +87,17 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.saveable.rememberSaveable
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.Path
@@ -98,14 +106,17 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -135,11 +146,46 @@ fun SessionScreen(
     var mode by remember { mutableStateOf(com.fanzhh.screenport.data.SessionMode.TOUCHPAD) }
     var keyboardVisible by remember { mutableStateOf(false) }
     var shortcutsVisible by remember { mutableStateOf(false) }
-    var textDialogVisible by remember { mutableStateOf(false) }
+    var inputText by rememberSaveable { mutableStateOf("") }
+    val keyboard = LocalSoftwareKeyboardController.current
     var exitConfirmVisible by remember { mutableStateOf(false) }
     var menuExpanded by remember { mutableStateOf(false) }
     var sticky by remember { mutableStateOf(KeyModifiers()) }
     val inPip = SessionWindowState.inPip
+    var adaptMacDisplay by rememberSaveable { mutableStateOf(false) }
+    var viewportSize by remember { mutableStateOf(IntSize.Zero) }
+    val configuration = LocalConfiguration.current
+    val localDensity = LocalDensity.current
+    val density = localDensity.density
+    val imeVisible = WindowInsets.ime.getBottom(localDensity) > 0
+    val targetWidth = if (session.profile.appleVirtualDisplay) viewportSize.width
+        else (configuration.screenWidthDp * density).toInt()
+    val targetHeight = if (session.profile.appleVirtualDisplay) viewportSize.height
+        else (configuration.screenHeightDp * density).toInt()
+
+    LaunchedEffect(
+        adaptMacDisplay, session.phase, session.viewOnly, inPip,
+        keyboardVisible, imeVisible, targetWidth, targetHeight,
+    ) {
+        if ((!adaptMacDisplay && !session.profile.appleVirtualDisplay) || session.phase != SessionPhase.CONNECTED || session.viewOnly ||
+            inPip || keyboardVisible || imeVisible || targetWidth <= 0 || targetHeight <= 0
+        ) return@LaunchedEffect
+        delay(350)
+        try {
+            session.adaptMacDisplay(targetWidth, targetHeight)
+            transform.zoom = 1f
+            transform.pan = Offset.Zero
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            adaptMacDisplay = false
+            Toast.makeText(
+                context,
+                failure.message ?: "无法调整 Mac 分辨率",
+                Toast.LENGTH_LONG,
+            ).show()
+        }
+    }
 
     val focusRequester = remember { FocusRequester() }
 
@@ -186,9 +232,9 @@ fun SessionScreen(
         if (session.phase == SessionPhase.CLOSED) onExit()
     }
 
-    LaunchedEffect(session.phase, textDialogVisible, inPip, menuExpanded, shortcutsVisible) {
+    LaunchedEffect(session.phase, keyboardVisible, inPip, menuExpanded, shortcutsVisible) {
         if (session.phase == SessionPhase.CONNECTED &&
-            !textDialogVisible && !inPip && !menuExpanded && !shortcutsVisible
+            !keyboardVisible && !inPip && !menuExpanded && !shortcutsVisible
         ) {
             runCatching { focusRequester.requestFocus() }
         }
@@ -201,7 +247,22 @@ fun SessionScreen(
         }
     }
 
+    fun closeKeyboard() {
+        keyboard?.hide()
+        keyboardVisible = false
+    }
+
+    LaunchedEffect(session.phase, session.viewOnly, inPip) {
+        if (keyboardVisible && (session.phase != SessionPhase.CONNECTED || session.viewOnly || inPip)) {
+            closeKeyboard()
+        }
+    }
+
     BackHandler {
+        if (keyboardVisible) {
+            closeKeyboard()
+            return@BackHandler
+        }
         when (session.phase) {
             SessionPhase.CONNECTED, SessionPhase.CONNECTING -> exitConfirmVisible = true
             else -> onExit()
@@ -211,53 +272,105 @@ fun SessionScreen(
     Box(
         Modifier
             .fillMaxSize()
-            .background(Color(0xFF05070B))
-            .focusRequester(focusRequester)
-            .onPreviewKeyEvent { event -> session.handleHardwareKey(event.nativeKeyEvent) }
-            .focusable(),
+            .onSizeChanged { viewportSize = it }
+            .background(PageBackground),
     ) {
-        RemoteCanvas(
-            session = session,
-            mode = mode,
-            viewOnly = session.viewOnly,
-            transform = transform,
-            modifier = Modifier.fillMaxSize(),
-        )
+        Column(Modifier.fillMaxSize().imePadding()) {
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+                    .clipToBounds()
+                    .focusRequester(focusRequester)
+                    .onPreviewKeyEvent { event -> session.handleHardwareKey(event.nativeKeyEvent) }
+                    .focusable(),
+            ) {
+                RemoteCanvas(
+                    session = session,
+                    mode = mode,
+                    viewOnly = session.viewOnly,
+                    transform = transform,
+                    modifier = Modifier.fillMaxSize(),
+                )
 
-        if (!inPip) {
-            TopBar(
-                session = session,
-                modifier = Modifier.align(Alignment.TopCenter),
-                menuExpanded = menuExpanded,
-                onMenuExpandedChange = { menuExpanded = it },
-                onBack = { requestExit() },
-                onToggleViewOnly = { session.toggleViewOnly() },
-                onClipboardSync = { session.updateClipboardSync(!session.clipboardSync) },
-                onRefresh = { session.requestFullFrame() },
-                onEnterPip = onEnterPip,
-                onDisconnect = { requestExit() },
-                onFitScreen = {
-                    transform.zoom = 1f
-                    transform.pan = Offset.Zero
-                },
-                onZoomIn = {
-                    transform.zoom = (transform.zoom * 1.35f).coerceIn(1f, 6f)
-                },
-                onZoomOut = {
-                    transform.zoom = (transform.zoom / 1.35f).coerceIn(1f, 6f)
-                    if (transform.zoom <= 1.01f) transform.pan = Offset.Zero
-                },
-            )
+                if (!inPip) {
+                    TopBar(
+                        session = session,
+                        modifier = Modifier.align(Alignment.TopCenter),
+                        menuExpanded = menuExpanded,
+                        onMenuExpandedChange = { menuExpanded = it },
+                        onBack = { requestExit() },
+                        onToggleViewOnly = { session.toggleViewOnly() },
+                        onClipboardSync = { session.updateClipboardSync(!session.clipboardSync) },
+                        onRefresh = { session.requestFullFrame() },
+                        onEnterPip = onEnterPip,
+                        onDisconnect = { requestExit() },
+                        onFitScreen = {
+                            transform.zoom = 1f
+                            transform.pan = Offset.Zero
+                        },
+                        adaptMacDisplay = adaptMacDisplay,
+                        viewportSize = viewportSize,
+                        onToggleMacDisplay = { adaptMacDisplay = !adaptMacDisplay },
+                        onZoomIn = {
+                            transform.zoom = (transform.zoom * 1.35f).coerceIn(1f, 6f)
+                        },
+                        onZoomOut = {
+                            transform.zoom = (transform.zoom / 1.35f).coerceIn(1f, 6f)
+                            if (transform.zoom <= 1.01f) transform.pan = Offset.Zero
+                        },
+                    )
 
-            if (session.phase == SessionPhase.CONNECTED) {
+                    if (session.phase == SessionPhase.CONNECTED && !keyboardVisible) {
+                        Box(
+                            Modifier
+                                .align(Alignment.BottomCenter)
+                                .navigationBarsPadding()
+                                .padding(horizontal = 10.dp, vertical = 10.dp),
+                        ) {
+                            ControlBar(
+                                mode = mode,
+                                onToggleMode = {
+                                    mode = if (mode == com.fanzhh.screenport.data.SessionMode.TOUCHPAD) {
+                                        com.fanzhh.screenport.data.SessionMode.DIRECT
+                                    } else {
+                                        com.fanzhh.screenport.data.SessionMode.TOUCHPAD
+                                    }
+                                },
+                                keyboardEnabled = !session.viewOnly,
+                                onToggleKeyboard = {
+                                    if (!session.viewOnly) {
+                                        shortcutsVisible = false
+                                        keyboardVisible = true
+                                    }
+                                },
+                                onLeftClick = { session.click(1) },
+                                onRightClick = { session.click(4) },
+                                zoom = transform.zoom,
+                                onFit = {
+                                    transform.zoom = 1f
+                                    transform.pan = Offset.Zero
+                                },
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (!inPip && keyboardVisible && !session.viewOnly && session.phase == SessionPhase.CONNECTED) {
+                val inputFocus = remember { FocusRequester() }
+                LaunchedEffect(Unit) {
+                    inputFocus.requestFocus()
+                    keyboard?.show()
+                }
                 Column(
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
+                    Modifier
+                        .fillMaxWidth()
+                        .background(Panel)
                         .navigationBarsPadding()
-                        .padding(horizontal = 10.dp, vertical = 10.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
+                        .padding(horizontal = 10.dp, vertical = 4.dp),
                 ) {
-                    if (keyboardVisible) {
+                    if (!imeVisible) {
                         KeyboardPanel(
                             sticky = sticky,
                             onToggleCtrl = { sticky = sticky.copy(ctrl = !sticky.ctrl) },
@@ -265,31 +378,30 @@ fun SessionScreen(
                             onToggleMeta = { sticky = sticky.copy(meta = !sticky.meta) },
                             onToggleShift = { sticky = sticky.copy(shift = !sticky.shift) },
                             onKey = { session.tapKey(it, sticky) },
-                            onText = { textDialogVisible = true },
+                            onText = {
+                                inputFocus.requestFocus()
+                                keyboard?.show()
+                            },
                             onShortcuts = { shortcutsVisible = true },
                         )
-                        Spacer(Modifier.height(8.dp))
                     }
-                    ControlBar(
-                        mode = mode,
-                        onToggleMode = {
-                            mode = if (mode == com.fanzhh.screenport.data.SessionMode.TOUCHPAD) {
-                                com.fanzhh.screenport.data.SessionMode.DIRECT
-                            } else {
-                                com.fanzhh.screenport.data.SessionMode.TOUCHPAD
+                    RemoteTextInput(
+                        text = inputText,
+                        showTypeAction = !imeVisible,
+                        onTextChange = { inputText = it.take(4000) },
+                        focusRequester = inputFocus,
+                        onClose = { closeKeyboard() },
+                        onSend = {
+                            if (inputText.isNotEmpty()) {
+                                session.pasteText(inputText)
+                                inputText = ""
                             }
                         },
-                        keyboardVisible = keyboardVisible,
-                        onToggleKeyboard = {
-                            keyboardVisible = !keyboardVisible
-                            if (keyboardVisible) shortcutsVisible = false
-                        },
-                        onLeftClick = { session.click(1) },
-                        onRightClick = { session.click(4) },
-                        zoom = transform.zoom,
-                        onFit = {
-                            transform.zoom = 1f
-                            transform.pan = Offset.Zero
+                        onType = {
+                            if (inputText.isNotEmpty()) {
+                                session.typeText(inputText)
+                                inputText = ""
+                            }
                         },
                     )
                 }
@@ -341,21 +453,6 @@ fun SessionScreen(
             },
             dismissButton = {
                 TextButton(onClick = { exitConfirmVisible = false }) { Text("取消") }
-            },
-        )
-    }
-
-    if (textDialogVisible) {
-        TextInputDialog(
-            viewOnly = session.viewOnly,
-            onDismiss = { textDialogVisible = false },
-            onPaste = {
-                session.pasteText(it)
-                textDialogVisible = false
-            },
-            onType = {
-                session.typeText(it)
-                textDialogVisible = false
             },
         )
     }
@@ -654,7 +751,7 @@ private fun RemoteCanvas(
             },
     ) {
         Canvas(Modifier.fillMaxSize()) {
-            drawRect(Color(0xFF05070B))
+            drawRect(PageBackground)
             val version = session.frameTick
             val bitmap = session.bitmap
             if (bitmap != null && version >= 0 && session.remoteWidth > 0) {
@@ -737,17 +834,16 @@ private fun TopBar(
     onEnterPip: (() -> Unit)?,
     onDisconnect: () -> Unit,
     onFitScreen: () -> Unit,
+    adaptMacDisplay: Boolean,
+    viewportSize: IntSize,
+    onToggleMacDisplay: () -> Unit,
     onZoomIn: () -> Unit,
     onZoomOut: () -> Unit,
 ) {
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .background(
-                Brush.verticalGradient(
-                    listOf(Color(0xF20A0E16), Color(0x000A0E16)),
-                ),
-            )
+            .background(Panel.copy(alpha = 0.97f))
             .statusBarsPadding()
             .padding(start = 4.dp, end = 4.dp, top = 2.dp, bottom = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -765,8 +861,8 @@ private fun TopBar(
             )
             Row(verticalAlignment = Alignment.CenterVertically) {
                 val dotColor = when (session.phase) {
-                    SessionPhase.CONNECTED -> Mint
-                    SessionPhase.CONNECTING -> Peach
+                    SessionPhase.CONNECTED -> Success
+                    SessionPhase.CONNECTING -> Warning
                     else -> Danger
                 }
                 Box(
@@ -799,7 +895,7 @@ private fun TopBar(
                     Icon(
                         Icons.Rounded.Lock,
                         contentDescription = "SSH 加密",
-                        tint = Mint,
+                        tint = Success,
                         modifier = Modifier.size(11.dp),
                     )
                 }
@@ -809,8 +905,8 @@ private fun TopBar(
         if (session.phase == SessionPhase.CONNECTED) {
             SmallPill(
                 text = "${session.framesPerSecond} fps",
-                color = Mint,
-                background = Color(0x1A5ADBC3),
+                color = Success,
+                background = SuccessSoft,
             )
             Spacer(Modifier.width(6.dp))
             SmallPill(
@@ -824,7 +920,7 @@ private fun TopBar(
             Icon(
                 Icons.Rounded.VisibilityOff,
                 contentDescription = "观察模式",
-                tint = Peach,
+                tint = Warning,
                 modifier = Modifier.size(17.dp),
             )
         }
@@ -877,6 +973,30 @@ private fun TopBar(
                         onFitScreen()
                     },
                 )
+                if (session.profile.appleVirtualDisplay) {
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                "虚拟显示器：${session.remoteWidth}×${session.remoteHeight}\n" +
+                                    "手机窗口：${viewportSize.width}×${viewportSize.height}",
+                            )
+                        },
+                        onClick = { onMenuExpandedChange(false) },
+                    )
+                } else if (session.profile.sshEnabled && !session.viewOnly) {
+                    DropdownMenuItem(
+                        text = { Text("Mac 分辨率跟随手机") },
+                        trailingIcon = {
+                            if (adaptMacDisplay) {
+                                Icon(Icons.Rounded.Check, contentDescription = null, tint = Accent)
+                            }
+                        },
+                        onClick = {
+                            onMenuExpandedChange(false)
+                            onToggleMacDisplay()
+                        },
+                    )
+                }
                 DropdownMenuItem(
                     text = { Text("放大") },
                     leadingIcon = { Icon(Icons.Rounded.ZoomIn, contentDescription = null) },
@@ -933,7 +1053,7 @@ private fun TopBar(
 private fun ControlBar(
     mode: com.fanzhh.screenport.data.SessionMode,
     onToggleMode: () -> Unit,
-    keyboardVisible: Boolean,
+    keyboardEnabled: Boolean,
     onToggleKeyboard: () -> Unit,
     onLeftClick: () -> Unit,
     onRightClick: () -> Unit,
@@ -944,15 +1064,15 @@ private fun ControlBar(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(22.dp))
-            .background(Color(0xF0151B27))
-            .border(1.dp, Color(0x2EFFFFFF), RoundedCornerShape(22.dp))
+            .background(Panel)
+            .border(1.dp, PanelBorder, RoundedCornerShape(22.dp))
             .padding(horizontal = 8.dp, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(
             Modifier
                 .clip(RoundedCornerShape(14.dp))
-                .background(Color(0x1F7C9AFF))
+                .background(AccentSoft)
                 .clickable(onClick = onToggleMode)
                 .padding(horizontal = 12.dp, vertical = 9.dp),
         ) {
@@ -982,7 +1102,7 @@ private fun ControlBar(
                 modifier = Modifier
                     .size(40.dp)
                     .clip(RoundedCornerShape(13.dp))
-                    .background(Color(0x14FFFFFF)),
+                    .background(PanelSoft),
             ) {
                 Icon(
                     Icons.Rounded.FitScreen,
@@ -995,15 +1115,16 @@ private fun ControlBar(
         }
         IconButton(
             onClick = onToggleKeyboard,
+            enabled = keyboardEnabled,
             modifier = Modifier
                 .size(42.dp)
                 .clip(RoundedCornerShape(13.dp))
-                .background(if (keyboardVisible) Color(0x337C9AFF) else Color(0x14FFFFFF)),
+                .background(PanelSoft),
         ) {
             Icon(
-                if (keyboardVisible) Icons.Rounded.KeyboardHide else Icons.Rounded.Keyboard,
-                contentDescription = "键盘",
-                tint = if (keyboardVisible) Accent else TextPrimary,
+                Icons.Rounded.Keyboard,
+                contentDescription = "打开手机键盘",
+                tint = if (keyboardEnabled) TextPrimary else TextTertiary,
                 modifier = Modifier.size(21.dp),
             )
         }
@@ -1024,7 +1145,7 @@ private fun BarButton(
     Row(
         Modifier
             .clip(RoundedCornerShape(13.dp))
-            .background(Color(0x14FFFFFF))
+            .background(PanelSoft)
             .clickable(onClick = onClick)
             .padding(horizontal = 11.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -1061,8 +1182,8 @@ private fun KeyboardPanel(
         Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(20.dp))
-            .background(Color(0xF0151B27))
-            .border(1.dp, Color(0x2EFFFFFF), RoundedCornerShape(20.dp))
+            .background(Panel)
+            .border(1.dp, PanelBorder, RoundedCornerShape(20.dp))
             .padding(10.dp),
     ) {
         Row(
@@ -1138,14 +1259,14 @@ private fun ModifierKey(label: String, active: Boolean, onClick: () -> Unit) {
     Box(
         Modifier
             .clip(RoundedCornerShape(10.dp))
-            .background(if (active) Accent else Color(0x14FFFFFF))
+            .background(if (active) Accent else PanelSoft)
             .clickable(onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 8.dp),
     ) {
         Text(
             label,
             style = MaterialTheme.typography.labelMedium,
-            color = if (active) Color(0xFF081020) else TextSecondary,
+            color = if (active) OnAccent else TextSecondary,
         )
     }
 }
@@ -1156,7 +1277,7 @@ private fun KeyCap(label: String, keysym: Int, onKey: (Int) -> Unit) {
         Modifier
             .widthIn(min = 40.dp)
             .clip(RoundedCornerShape(10.dp))
-            .background(Color(0x14FFFFFF))
+            .background(PanelSoft)
             .clickable { onKey(keysym) }
             .padding(horizontal = 10.dp, vertical = 9.dp),
         contentAlignment = Alignment.Center,
@@ -1174,7 +1295,7 @@ private fun ConnectingOverlay(session: SessionViewModel, onCancel: () -> Unit) {
     Box(
         Modifier
             .fillMaxSize()
-            .background(Color(0xE005080E)),
+            .background(PageBackground),
         contentAlignment = Alignment.Center,
     ) {
         Column(
@@ -1209,7 +1330,7 @@ private fun ConnectingOverlay(session: SessionViewModel, onCancel: () -> Unit) {
                 Text(
                     text = "SSH ${session.profile.sshEndpoint}",
                     style = MaterialTheme.typography.bodySmall,
-                    color = Mint,
+                    color = Success,
                 )
             }
             if (session.profile.authMode == AuthMode.AUTO) {
@@ -1231,7 +1352,7 @@ private fun ErrorOverlay(session: SessionViewModel, onRetry: () -> Unit, onBack:
     Box(
         Modifier
             .fillMaxSize()
-            .background(Color(0xF205080E)),
+            .background(PageBackground),
         contentAlignment = Alignment.Center,
     ) {
         Column(
@@ -1244,7 +1365,7 @@ private fun ErrorOverlay(session: SessionViewModel, onRetry: () -> Unit, onBack:
                 Modifier
                     .size(62.dp)
                     .clip(RoundedCornerShape(20.dp))
-                    .background(Color(0x26FF7A7A)),
+                    .background(DangerSoft),
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
@@ -1277,7 +1398,7 @@ private fun ErrorOverlay(session: SessionViewModel, onRetry: () -> Unit, onBack:
                     shape = RoundedCornerShape(13.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = Accent,
-                        contentColor = Color(0xFF081020),
+                        contentColor = OnAccent,
                     ),
                 ) { Text("重试") }
             }
@@ -1290,76 +1411,42 @@ private fun ErrorOverlay(session: SessionViewModel, onRetry: () -> Unit, onBack:
 // ---------------------------------------------------------------------------
 
 @Composable
-private fun TextInputDialog(
-    viewOnly: Boolean,
-    onDismiss: () -> Unit,
-    onPaste: (String) -> Unit,
-    onType: (String) -> Unit,
+private fun RemoteTextInput(
+    text: String,
+    showTypeAction: Boolean,
+    onTextChange: (String) -> Unit,
+    focusRequester: FocusRequester,
+    onClose: () -> Unit,
+    onSend: () -> Unit,
+    onType: () -> Unit,
 ) {
-    var text by remember { mutableStateOf("") }
-    val focusRequester = remember { FocusRequester() }
-    Dialog(onDismissRequest = onDismiss) {
-        Surface(
-            shape = RoundedCornerShape(24.dp),
-            color = Panel,
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Column(Modifier.padding(20.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Rounded.TextFields, null, tint = Accent)
-                    Spacer(Modifier.width(8.dp))
-                    Text("向 Mac 输入文字", style = MaterialTheme.typography.titleLarge)
-                }
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    "中文、表情和长文本请用“粘贴到 Mac”：会写入 Mac 剪贴板并自动按下 ⌘V。",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = TextTertiary,
-                )
-                Spacer(Modifier.height(14.dp))
-                OutlinedTextField(
-                    value = text,
-                    onValueChange = { text = it.take(4000) },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(130.dp)
-                        .focusRequester(focusRequester),
-                    placeholder = { Text("要发送的文字…", color = TextTertiary) },
-                    shape = RoundedCornerShape(14.dp),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedTextColor = TextPrimary,
-                        unfocusedTextColor = TextPrimary,
-                        focusedBorderColor = Accent,
-                        unfocusedBorderColor = PanelBorder,
-                        cursorColor = Accent,
-                        focusedContainerColor = Color(0x0FFFFFFF),
-                        unfocusedContainerColor = Color(0x08FFFFFF),
-                    ),
-                )
-                Spacer(Modifier.height(16.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(
-                        onClick = { onType(text) },
-                        enabled = text.isNotBlank() && !viewOnly,
-                        modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(13.dp),
-                    ) { Text("逐字键入") }
-                    Button(
-                        onClick = { onPaste(text) },
-                        enabled = text.isNotBlank() && !viewOnly,
-                        modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(13.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = Accent,
-                            contentColor = Color(0xFF081020),
-                        ),
-                    ) { Text("粘贴并 ⌘V") }
-                }
-            }
+    Row(
+        Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        OutlinedTextField(
+            value = text,
+            onValueChange = onTextChange,
+            modifier = Modifier.weight(1f).focusRequester(focusRequester),
+            placeholder = { Text("输入并发送到 Mac", color = TextTertiary) },
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+            keyboardActions = KeyboardActions(onSend = { onSend() }),
+            colors = OutlinedTextFieldDefaults.colors(
+                focusedTextColor = TextPrimary,
+                unfocusedTextColor = TextPrimary,
+                focusedBorderColor = Accent,
+                unfocusedBorderColor = PanelBorder,
+                cursorColor = Accent,
+            ),
+        )
+        TextButton(onClick = onSend, enabled = text.isNotEmpty()) { Text("发送") }
+        IconButton(onClick = onClose) {
+            Icon(Icons.Rounded.KeyboardHide, contentDescription = "收起键盘")
         }
     }
-    LaunchedEffect(Unit) {
-        runCatching { focusRequester.requestFocus() }
+    if (showTypeAction && text.isNotEmpty()) {
+        TextButton(onClick = onType) { Text("逐字键入") }
     }
 }
 
@@ -1430,7 +1517,7 @@ private fun ShortcutsSheet(onShortcut: (Int, KeyModifiers) -> Unit) {
                         color = TextPrimary,
                         modifier = Modifier.weight(1f),
                     )
-                    SmallPill(item.detail, color = Accent, background = Color(0x1A7C9AFF))
+                    SmallPill(item.detail, color = Accent, background = AccentSoft)
                 }
             }
         }

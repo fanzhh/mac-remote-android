@@ -7,6 +7,7 @@ import com.fanzhh.screenport.data.SshAuth
 import net.schmizz.sshj.SSHClient
 import net.schmizz.sshj.connection.channel.direct.LocalPortForwarder
 import net.schmizz.sshj.connection.channel.direct.Parameters
+import net.schmizz.sshj.connection.channel.direct.Session
 import net.schmizz.sshj.transport.verification.HostKeyVerifier
 import java.io.Closeable
 import java.io.File
@@ -17,6 +18,7 @@ import java.net.ServerSocket
 import java.net.Socket
 import java.security.MessageDigest
 import java.security.PublicKey
+import java.util.concurrent.TimeUnit
 
 /** Transport abstraction: a direct TCP socket or one forwarded through SSH. */
 interface RfbTransport : Closeable {
@@ -57,7 +59,9 @@ class SshTransport(
     private val store: ProfileStore,
     private val cacheDir: File,
 ) : RfbTransport {
-    private var ssh: SSHClient? = null
+    @Volatile private var ssh: SSHClient? = null
+    private val displaySessionLock = Any()
+    private var displaySession: MacDisplaySession? = null
     private var forwarder: LocalPortForwarder? = null
     private var serverSocket: ServerSocket? = null
     private var targetSocket: Socket? = null
@@ -70,7 +74,7 @@ class SshTransport(
             throw IOException("请填写 SSH 用户名")
         }
         val port = profile.sshPort
-        val client = SSHClient()
+        val client = createSshClient()
         client.connectTimeout = CONNECT_TIMEOUT_MS
         client.addHostKeyVerifier(tofuVerifier(host, port))
         client.connect(host, port)
@@ -98,14 +102,10 @@ class SshTransport(
             }
         }
 
-        val localServer = ServerSocket(0, 50, InetAddress.getLoopbackAddress())
+        val loopback = InetAddress.getLoopbackAddress()
+        val localServer = ServerSocket(0, 50, loopback)
         serverSocket = localServer
-        val parameters = Parameters(
-            "127.0.0.1",
-            profile.port,
-            "127.0.0.1",
-            localServer.localPort,
-        )
+        val parameters = screenSharingForwardParameters(loopback, localServer.localPort, profile.port)
         val localForwarder = client.newLocalPortForwarder(parameters, localServer)
         forwarder = localForwarder
         Thread({
@@ -118,11 +118,76 @@ class SshTransport(
         val socket = Socket()
         socket.tcpNoDelay = true
         socket.connect(
-            InetSocketAddress(InetAddress.getLoopbackAddress(), localServer.localPort),
+            InetSocketAddress(loopback, localServer.localPort),
             CONNECT_TIMEOUT_MS,
         )
         targetSocket = socket
         return socket
+    }
+
+    internal fun adaptMacDisplay(width: Int, height: Int) {
+        val client = ssh ?: throw IOException("SSH 已断开")
+        val displayplacer = "PATH=/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin LC_ALL=C displayplacer"
+
+        fun runCommand(arguments: String): String = client.startSession().use { session ->
+            val command = session.exec("$displayplacer $arguments")
+            command.join(10, TimeUnit.SECONDS)
+            command.close()
+            when (command.exitStatus) {
+                0 -> command.inputStream.bufferedReader().readText()
+                127 -> throw IOException("请先在 Mac 上运行 brew install displayplacer")
+                null -> throw IOException("等待 Mac 调整分辨率超时")
+                else -> throw IOException("Mac 无法调整分辨率，请确认当前用户已登录桌面")
+            }
+        }
+
+        val adjustment = selectMacDisplayMode(runCommand("list"), width, height) ?: return
+        val existing = synchronized(displaySessionLock) { displaySession }
+        val active = existing ?: openDisplaySession(client, adjustment)
+        active.apply(adjustment)
+        if (selectMacDisplayMode(runCommand("list"), width, height) != null) {
+            throw IOException("Mac 未应用目标分辨率，请检查显示器支持的模式")
+        }
+    }
+
+    private fun openDisplaySession(
+        client: SSHClient,
+        adjustment: MacDisplayAdjustment,
+    ): MacDisplaySession {
+        val channel = client.startSession()
+        try {
+            val command = channel.exec(adjustment.sessionCommand())
+            return synchronized(displaySessionLock) {
+                if (ssh !== client) throw IOException("SSH 已断开")
+                MacDisplaySession(command, adjustment).also { displaySession = it }
+            }
+        } catch (failure: Exception) {
+            runCatching { channel.close() }
+            throw failure
+        }
+    }
+
+    private class MacDisplaySession(
+        private val command: Session.Command,
+        private val original: MacDisplayAdjustment,
+    ) {
+        private val replies = command.inputStream.bufferedReader()
+
+        fun apply(adjustment: MacDisplayAdjustment) {
+            if (adjustment.displayId != original.displayId || adjustment.rotation != original.rotation) {
+                throw IOException("Mac 的显示器配置已变化，请重新连接后再调整")
+            }
+            command.outputStream.write("${adjustment.targetMode}\n".toByteArray(Charsets.US_ASCII))
+            command.outputStream.flush()
+            if (replies.readLine() != "ok") {
+                throw IOException("Mac 无法调整分辨率，请确认当前用户已登录桌面")
+            }
+        }
+
+        fun finish() {
+            command.outputStream.close()
+            command.join(5, TimeUnit.SECONDS)
+        }
     }
 
     private fun tofuVerifier(host: String, port: Int): HostKeyVerifier {
@@ -147,20 +212,38 @@ class SshTransport(
     }
 
     override fun close() {
+        val (client, activeDisplay) = synchronized(displaySessionLock) {
+            (ssh to displaySession).also {
+                ssh = null
+                displaySession = null
+            }
+        }
         runCatching { targetSocket?.close() }
         runCatching { forwarder?.close() }
         runCatching { serverSocket?.close() }
-        runCatching { ssh?.disconnect() }
         targetSocket = null
         forwarder = null
         serverSocket = null
-        ssh = null
+        if (activeDisplay == null) {
+            runCatching { client?.disconnect() }
+        } else {
+            Thread({
+                runCatching { activeDisplay.finish() }
+                runCatching { client?.disconnect() }
+            }, "screenport-display-restore").start()
+        }
     }
 
     companion object {
         private const val CONNECT_TIMEOUT_MS = 15_000
     }
 }
+
+internal fun screenSharingForwardParameters(
+    phoneLoopback: InetAddress,
+    phonePort: Int,
+    macScreenSharingPort: Int,
+): Parameters = Parameters(phoneLoopback.hostAddress, phonePort, "127.0.0.1", macScreenSharingPort)
 
 fun createTransport(profile: HostProfile, store: ProfileStore, cacheDir: File): RfbTransport {
     return if (profile.sshEnabled) {

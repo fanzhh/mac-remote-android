@@ -89,6 +89,7 @@ class ProfileStore(context: Context) {
         put("authMode", host.authMode.name)
         put("viewOnly", host.viewOnly)
         put("sshEnabled", host.sshEnabled)
+        put("appleVirtualDisplay", host.appleVirtualDisplay)
         put("sshHost", host.sshHost)
         put("sshPort", host.sshPort)
         put("sshUser", host.sshUser)
@@ -112,6 +113,7 @@ class ProfileStore(context: Context) {
             authMode = authMode,
             viewOnly = obj.optBoolean("viewOnly", false),
             sshEnabled = obj.optBoolean("sshEnabled", false),
+            appleVirtualDisplay = obj.optBoolean("appleVirtualDisplay", false),
             sshHost = obj.optString("sshHost"),
             sshPort = obj.optInt("sshPort", 22),
             sshUser = obj.optString("sshUser"),

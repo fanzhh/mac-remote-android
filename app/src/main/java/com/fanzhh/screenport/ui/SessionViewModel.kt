@@ -19,6 +19,7 @@ import com.fanzhh.screenport.data.HostProfile
 import com.fanzhh.screenport.data.ProfileStore
 import com.fanzhh.screenport.net.createTransport
 import com.fanzhh.screenport.net.RfbTransport
+import com.fanzhh.screenport.net.SshTransport
 import com.fanzhh.screenport.protocol.AuthMode
 import com.fanzhh.screenport.protocol.CountingInputStream
 import com.fanzhh.screenport.protocol.Credentials
@@ -27,6 +28,7 @@ import com.fanzhh.screenport.protocol.KeyModifiers
 import com.fanzhh.screenport.protocol.RfbCallbacks
 import com.fanzhh.screenport.protocol.RfbClient
 import com.fanzhh.screenport.protocol.RfbException
+import com.fanzhh.screenport.protocol.RfbOptions
 import com.fanzhh.screenport.protocol.X11Keys
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -36,7 +38,10 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.io.IOException
+import java.io.EOFException
 import java.net.ConnectException
 import java.net.NoRouteToHostException
 import java.net.Socket
@@ -77,6 +82,21 @@ class SessionViewModel(
     @Volatile private var counting: CountingInputStream? = null
     @Volatile private var closedByUser = false
     private val frameDispatchPending = AtomicBoolean(false)
+
+    private val displayResizeMutex = Mutex()
+
+    suspend fun adaptMacDisplay(width: Int, height: Int) {
+        if (profile.appleVirtualDisplay && profile.sshEnabled) {
+            withContext(Dispatchers.IO) { rfb?.requestVirtualDisplaySize(width, height) }
+            return
+        }
+        val sshTransport = transport as? SshTransport ?: throw IOException("请先启用 SSH 隧道")
+        withContext(Dispatchers.IO) {
+            displayResizeMutex.withLock {
+                sshTransport.adaptMacDisplay(width, height)
+            }
+        }
+    }
 
     // --- Observable session state ------------------------------------------------
 
@@ -263,9 +283,28 @@ class SessionViewModel(
                             allowNone = profile.authMode == AuthMode.NONE,
                         ),
                         callbacks = callbacks,
+                        options = RfbOptions(appleVirtualDisplay = profile.appleVirtualDisplay && profile.sshEnabled),
                     )
                     rfb = newClient
-                    newClient.connect()
+                    try {
+                        if (profile.appleVirtualDisplay && profile.sshEnabled) {
+                            newSocket.soTimeout = 20_000
+                            val resources = appContext.resources
+                            val display = resources.configuration
+                            val density = resources.displayMetrics.density
+                            newClient.requestVirtualDisplaySize(
+                                (display.screenWidthDp * density).toInt(),
+                                (display.screenHeightDp * density).toInt(),
+                            )
+                        }
+                        newClient.connect()
+                        newSocket.soTimeout = 0
+                    } catch (failure: EOFException) {
+                        if (!profile.sshEnabled) throw failure
+                        throw RfbException(
+                            "SSH 已登录，但 Mac 的屏幕共享连接提前关闭。请检查屏幕共享是否已开启、端口 ${profile.port} 是否正确，以及 SSH 服务是否允许端口转发。",
+                        )
+                    }
                     stageOnMain("等待首帧画面…")
                     newClient
                 }
@@ -652,11 +691,12 @@ class SessionViewModel(
      */
     fun pasteText(text: String) {
         if (phase != SessionPhase.CONNECTED || viewOnly || text.isEmpty()) return
-        val client = rfb ?: return
-        client.sendClientCutText(text.take(256 * 1024))
-        scope.launch {
-            kotlinx.coroutines.delay(260)
-            tapKey('v'.code, KeyModifiers(meta = true))
+        submitInput { client ->
+            client.sendClientCutText(text.take(256 * 1024))
+            Thread.sleep(260)
+            if (rfb === client && phase == SessionPhase.CONNECTED && !viewOnly) {
+                pressCombo(client, 'v'.code, KeyModifiers(meta = true))
+            }
         }
     }
 

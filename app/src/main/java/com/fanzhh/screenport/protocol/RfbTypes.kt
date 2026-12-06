@@ -20,6 +20,7 @@ data class RfbOptions(
     val encodings: IntArray = intArrayOf(16, 1, 0, -223),
     val shared: Boolean = true,
     val maxPixels: Int = 16_000_000,
+    val appleVirtualDisplay: Boolean = false,
 )
 
 data class DirtyRect(val x: Int, val y: Int, val width: Int, val height: Int) {

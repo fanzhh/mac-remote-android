@@ -25,6 +25,7 @@ data class HostProfile(
     val sshAuth: SshAuth = SshAuth.PASSWORD,
     val sshPassword: String = "",
     val sshKey: String = "",
+    val appleVirtualDisplay: Boolean = false,
 ) {
     val displayName: String get() = name.ifBlank { host.ifBlank { "未命名电脑" } }
 

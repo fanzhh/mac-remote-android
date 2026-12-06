@@ -69,7 +69,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -116,7 +115,7 @@ fun HomeScreen(
             ExtendedFloatingActionButton(
                 onClick = onAdd,
                 containerColor = Accent,
-                contentColor = Color(0xFF081020),
+                contentColor = OnAccent,
                 shape = RoundedCornerShape(18.dp),
             ) {
                 Icon(Icons.Rounded.Add, contentDescription = null)
@@ -138,10 +137,30 @@ fun HomeScreen(
                 ),
             ) {
                 item { HomeHeader(onSettings = { settingsOpen = true }) }
-                item { Spacer(Modifier.height(22.dp)) }
-                item { HeroPanel() }
-                item { Spacer(Modifier.height(26.dp)) }
+                item { Spacer(Modifier.height(18.dp)) }
 
+                item {
+                    SectionHeader(title = "我的电脑")
+                }
+                item { Spacer(Modifier.height(10.dp)) }
+
+                if (hosts.isEmpty()) {
+                    item {
+                        EmptyHostsPanel(onAdd = onAdd, onScan = { onToggleScan(true) })
+                    }
+                } else {
+                    items(hosts, key = { it.id }) { host ->
+                        HostCard(
+                            host = host,
+                            onOpen = { requestConnect(host) },
+                            onEdit = { onEdit(host) },
+                            onDelete = { deleteHost = host },
+                        )
+                        Spacer(Modifier.height(10.dp))
+                    }
+                }
+
+                item { Spacer(Modifier.height(14.dp)) }
                 item {
                     SectionHeader(
                         title = "附近的 Mac",
@@ -173,36 +192,6 @@ fun HomeScreen(
                         onAddNearby = onAddNearby,
                     )
                 }
-                item { Spacer(Modifier.height(26.dp)) }
-
-                item {
-                    SectionHeader(
-                        title = "我的电脑",
-                        trailing = {
-                            if (hosts.isNotEmpty()) {
-                                SmallPill("${hosts.size} 台")
-                            }
-                        },
-                    )
-                }
-                item { Spacer(Modifier.height(10.dp)) }
-
-                if (hosts.isEmpty()) {
-                    item {
-                        EmptyHostsPanel(onAdd = onAdd, onScan = { onToggleScan(true) })
-                    }
-                } else {
-                    items(hosts, key = { it.id }) { host ->
-                        HostCard(
-                            host = host,
-                            onOpen = { requestConnect(host) },
-                            onEdit = { onEdit(host) },
-                            onDelete = { deleteHost = host },
-                        )
-                        Spacer(Modifier.height(10.dp))
-                    }
-                }
-
                 item { Spacer(Modifier.height(18.dp)) }
                 item { SetupHintPanel() }
             }
@@ -253,56 +242,14 @@ private fun HomeHeader(onSettings: () -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         BrandMark(46)
         Spacer(Modifier.width(13.dp))
-        Column(Modifier.weight(1f)) {
-            Text(
-                "ScreenPort",
-                style = MaterialTheme.typography.headlineMedium,
-                color = TextPrimary,
-            )
-            Text(
-                "远程访问家中的 Mac",
-                style = MaterialTheme.typography.bodySmall,
-                color = TextSecondary,
-            )
-        }
-        IconButton(onClick = onSettings) {
-            Icon(Icons.Rounded.Settings, contentDescription = "设置", tint = TextSecondary)
-        }
-    }
-}
-
-@Composable
-private fun HeroPanel() {
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(24.dp))
-            .background(
-                Brush.linearGradient(
-                    listOf(Color(0xFF1B2744), Color(0xFF121A2B), Color(0xFF101624)),
-                ),
-            )
-            .border(1.dp, Color(0x2E7C9AFF), RoundedCornerShape(24.dp))
-            .padding(20.dp),
-    ) {
         Text(
-            "macOS 屏幕共享，\n放进你的口袋。",
+            "ScreenPort",
             style = MaterialTheme.typography.headlineMedium,
             color = TextPrimary,
-            lineHeight = 34.sp,
+            modifier = Modifier.weight(1f),
         )
-        Spacer(Modifier.height(8.dp))
-        Text(
-            "原生 RFB 协议 + Apple 账户认证，支持 ZRLE 压缩、SSH 隧道与 Bonjour 自动发现。",
-            style = MaterialTheme.typography.bodySmall,
-            color = TextSecondary,
-        )
-        Spacer(Modifier.height(16.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            SmallPill("RFB 3.8", color = Mint, background = Color(0x1A5ADBC3))
-            SmallPill("Apple 认证", color = Accent, background = Color(0x1F7C9AFF))
-            SmallPill("ZRLE", color = TextSecondary)
-            SmallPill("SSH", color = Peach, background = Color(0x1FFFB27A))
+        IconButton(onClick = onSettings) {
+            Icon(Icons.Rounded.Settings, contentDescription = "设置", tint = TextSecondary)
         }
     }
 }
@@ -319,14 +266,14 @@ private fun NearbyPanel(
         Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(20.dp))
-            .background(Color(0x99141A26))
+            .background(Panel)
             .border(1.dp, PanelBorder, RoundedCornerShape(20.dp))
             .padding(14.dp),
     ) {
         when {
             error != null && !scanning -> {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Rounded.Info, null, tint = Peach, modifier = Modifier.size(19.dp))
+                    Icon(Icons.Rounded.Info, null, tint = Warning, modifier = Modifier.size(19.dp))
                     Spacer(Modifier.width(9.dp))
                     Text(
                         error,
@@ -352,13 +299,13 @@ private fun NearbyPanel(
                             Modifier
                                 .size(38.dp)
                                 .clip(RoundedCornerShape(12.dp))
-                                .background(Color(0x1A5ADBC3)),
+                                .background(SuccessSoft),
                             contentAlignment = Alignment.Center,
                         ) {
                             Icon(
                                 Icons.Rounded.Computer,
                                 null,
-                                tint = Mint,
+                                tint = Success,
                                 modifier = Modifier.size(20.dp),
                             )
                         }
@@ -377,10 +324,10 @@ private fun NearbyPanel(
                                 color = TextTertiary,
                             )
                         }
-                        SmallPill("添加", color = Accent, background = Color(0x1F7C9AFF))
+                        SmallPill("添加", color = Accent, background = AccentSoft)
                     }
                     if (index != nearby.lastIndex) {
-                        HorizontalDivider(color = Color(0x14FFFFFF))
+                        HorizontalDivider(color = PanelSoft)
                     }
                 }
                 if (scanning) {
@@ -447,8 +394,8 @@ private fun EmptyHostsPanel(onAdd: () -> Unit, onScan: () -> Unit) {
         Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(20.dp))
-            .background(Color(0x66141A26))
-            .border(1.dp, Color(0x1FFFFFFF), RoundedCornerShape(20.dp))
+            .background(Panel)
+            .border(1.dp, PanelBorder, RoundedCornerShape(20.dp))
             .padding(22.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
@@ -456,7 +403,7 @@ private fun EmptyHostsPanel(onAdd: () -> Unit, onScan: () -> Unit) {
             Modifier
                 .size(52.dp)
                 .clip(RoundedCornerShape(17.dp))
-                .background(Color(0x1A7C9AFF)),
+                .background(AccentSoft),
             contentAlignment = Alignment.Center,
         ) {
             Icon(Icons.Rounded.Computer, null, tint = Accent, modifier = Modifier.size(26.dp))
@@ -484,7 +431,7 @@ private fun EmptyHostsPanel(onAdd: () -> Unit, onScan: () -> Unit) {
                 shape = RoundedCornerShape(12.dp),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = Accent,
-                    contentColor = Color(0xFF081020),
+                    contentColor = OnAccent,
                 ),
             ) {
                 Icon(Icons.Rounded.Add, null, Modifier.size(16.dp))
@@ -507,7 +454,7 @@ private fun HostCard(
         Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(19.dp))
-            .background(Color(0xCC141A26))
+            .background(Panel)
             .border(1.dp, PanelBorder, RoundedCornerShape(19.dp))
             .clickable(onClick = onOpen)
             .padding(horizontal = 14.dp, vertical = 14.dp),
@@ -517,11 +464,7 @@ private fun HostCard(
             Modifier
                 .size(46.dp)
                 .clip(RoundedCornerShape(15.dp))
-                .background(
-                    Brush.linearGradient(
-                        listOf(Color(0xFF2A3C68), Color(0xFF1B2437)),
-                    ),
-                ),
+                .background(AccentSoft),
             contentAlignment = Alignment.Center,
         ) {
             Icon(Icons.Rounded.Computer, null, tint = Accent, modifier = Modifier.size(24.dp))
@@ -541,8 +484,8 @@ private fun HostCard(
                     Spacer(Modifier.width(6.dp))
                     SmallPill(
                         "观察",
-                        color = Peach,
-                        background = Color(0x1FFFB27A),
+                        color = Warning,
+                        background = WarningSoft,
                     )
                 }
             }
@@ -558,10 +501,10 @@ private fun HostCard(
             Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                 SmallPill(authLabel(host.authMode), color = TextSecondary)
                 if (host.sshEnabled) {
-                    SmallPill("SSH", color = Mint, background = Color(0x1A5ADBC3))
+                    SmallPill("SSH", color = Success, background = SuccessSoft)
                 }
                 if (host.username.isNotBlank()) {
-                    SmallPill(host.username, color = Accent, background = Color(0x157C9AFF))
+                    SmallPill(host.username, color = Accent, background = AccentSoft)
                 }
             }
         }
@@ -601,12 +544,12 @@ private fun SetupHintPanel() {
         Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(18.dp))
-            .background(Color(0x66141A26))
-            .border(1.dp, Color(0x1FFFFFFF), RoundedCornerShape(18.dp))
+            .background(Panel)
+            .border(1.dp, PanelBorder, RoundedCornerShape(18.dp))
             .padding(15.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Rounded.Lightbulb, null, tint = Peach, modifier = Modifier.size(18.dp))
+            Icon(Icons.Rounded.Lightbulb, null, tint = Warning, modifier = Modifier.size(18.dp))
             Spacer(Modifier.width(8.dp))
             Text(
                 "让 Mac 准备好被访问",
@@ -756,12 +699,12 @@ private fun CredentialDialog(
                 }
                 if (host.sshEnabled) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Rounded.Lock, null, tint = Mint, modifier = Modifier.size(12.dp))
+                        Icon(Icons.Rounded.Lock, null, tint = Success, modifier = Modifier.size(12.dp))
                         Spacer(Modifier.width(5.dp))
                         Text(
                             "连接将通过 SSH 隧道加密",
                             style = MaterialTheme.typography.labelSmall,
-                            color = Mint,
+                            color = Success,
                         )
                     }
                 }
@@ -783,7 +726,7 @@ private fun CredentialDialog(
                 shape = RoundedCornerShape(12.dp),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = Accent,
-                    contentColor = Color(0xFF081020),
+                    contentColor = OnAccent,
                 ),
             ) { Text("连接") }
         },
@@ -867,7 +810,7 @@ private fun SettingsToggle(
             checked = checked,
             onCheckedChange = onCheckedChange,
             colors = SwitchDefaults.colors(
-                checkedThumbColor = Color(0xFF081020),
+                checkedThumbColor = OnAccent,
                 checkedTrackColor = Accent,
                 uncheckedThumbColor = TextTertiary,
                 uncheckedTrackColor = PanelSoft,
