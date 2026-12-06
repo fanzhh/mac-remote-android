@@ -17,6 +17,7 @@ import java.net.ServerSocket
 import java.net.Socket
 import java.security.MessageDigest
 import java.security.PublicKey
+import java.util.concurrent.TimeUnit
 
 /** Transport abstraction: a direct TCP socket or one forwarded through SSH. */
 interface RfbTransport : Closeable {
@@ -57,7 +58,7 @@ class SshTransport(
     private val store: ProfileStore,
     private val cacheDir: File,
 ) : RfbTransport {
-    private var ssh: SSHClient? = null
+    @Volatile private var ssh: SSHClient? = null
     private var forwarder: LocalPortForwarder? = null
     private var serverSocket: ServerSocket? = null
     private var targetSocket: Socket? = null
@@ -123,6 +124,29 @@ class SshTransport(
         )
         targetSocket = socket
         return socket
+    }
+
+    internal fun adaptMacDisplay(width: Int, height: Int) {
+        val client = ssh ?: throw IOException("SSH 已断开")
+        val displayplacer = "PATH=/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin LC_ALL=C displayplacer"
+
+        fun runCommand(arguments: String): String = client.startSession().use { session ->
+            val command = session.exec("$displayplacer $arguments")
+            command.join(10, TimeUnit.SECONDS)
+            command.close()
+            when (command.exitStatus) {
+                0 -> command.inputStream.bufferedReader().readText()
+                127 -> throw IOException("请先在 Mac 上运行 brew install displayplacer")
+                null -> throw IOException("等待 Mac 调整分辨率超时")
+                else -> throw IOException("Mac 无法调整分辨率，请确认当前用户已登录桌面")
+            }
+        }
+
+        val adjustment = selectMacDisplayMode(runCommand("list"), width, height) ?: return
+        runCommand(adjustment)
+        if (selectMacDisplayMode(runCommand("list"), width, height) != null) {
+            throw IOException("Mac 未应用目标分辨率，请检查显示器支持的模式")
+        }
     }
 
     private fun tofuVerifier(host: String, port: Int): HostKeyVerifier {

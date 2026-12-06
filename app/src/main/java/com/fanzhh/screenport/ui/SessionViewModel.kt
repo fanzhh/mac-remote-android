@@ -19,6 +19,7 @@ import com.fanzhh.screenport.data.HostProfile
 import com.fanzhh.screenport.data.ProfileStore
 import com.fanzhh.screenport.net.createTransport
 import com.fanzhh.screenport.net.RfbTransport
+import com.fanzhh.screenport.net.SshTransport
 import com.fanzhh.screenport.protocol.AuthMode
 import com.fanzhh.screenport.protocol.CountingInputStream
 import com.fanzhh.screenport.protocol.Credentials
@@ -36,6 +37,8 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.io.IOException
 import java.net.ConnectException
 import java.net.NoRouteToHostException
@@ -77,6 +80,17 @@ class SessionViewModel(
     @Volatile private var counting: CountingInputStream? = null
     @Volatile private var closedByUser = false
     private val frameDispatchPending = AtomicBoolean(false)
+
+    private val displayResizeMutex = Mutex()
+
+    suspend fun adaptMacDisplay(width: Int, height: Int) {
+        val sshTransport = transport as? SshTransport ?: throw IOException("请先启用 SSH 隧道")
+        withContext(Dispatchers.IO) {
+            displayResizeMutex.withLock {
+                sshTransport.adaptMacDisplay(width, height)
+            }
+        }
+    }
 
     // --- Observable session state ------------------------------------------------
 

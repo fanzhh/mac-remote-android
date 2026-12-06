@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
 import android.view.WindowManager
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -82,6 +83,9 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.saveable.rememberSaveable
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -98,7 +102,9 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
@@ -140,6 +146,32 @@ fun SessionScreen(
     var menuExpanded by remember { mutableStateOf(false) }
     var sticky by remember { mutableStateOf(KeyModifiers()) }
     val inPip = SessionWindowState.inPip
+    var adaptMacDisplay by rememberSaveable { mutableStateOf(false) }
+    val configuration = LocalConfiguration.current
+    val density = LocalDensity.current.density
+    val targetWidth = (configuration.screenWidthDp * density).toInt()
+    val targetHeight = (configuration.screenHeightDp * density).toInt()
+
+    LaunchedEffect(adaptMacDisplay, session.phase, session.viewOnly, inPip, targetWidth, targetHeight) {
+        if (!adaptMacDisplay || session.phase != SessionPhase.CONNECTED || session.viewOnly ||
+            inPip || targetWidth <= 0 || targetHeight <= 0
+        ) return@LaunchedEffect
+        delay(350)
+        try {
+            session.adaptMacDisplay(targetWidth, targetHeight)
+            transform.zoom = 1f
+            transform.pan = Offset.Zero
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            adaptMacDisplay = false
+            Toast.makeText(
+                context,
+                failure.message ?: "无法调整 Mac 分辨率",
+                Toast.LENGTH_LONG,
+            ).show()
+        }
+    }
 
     val focusRequester = remember { FocusRequester() }
 
@@ -240,6 +272,8 @@ fun SessionScreen(
                     transform.zoom = 1f
                     transform.pan = Offset.Zero
                 },
+                adaptMacDisplay = adaptMacDisplay,
+                onToggleMacDisplay = { adaptMacDisplay = !adaptMacDisplay },
                 onZoomIn = {
                     transform.zoom = (transform.zoom * 1.35f).coerceIn(1f, 6f)
                 },
@@ -737,6 +771,8 @@ private fun TopBar(
     onEnterPip: (() -> Unit)?,
     onDisconnect: () -> Unit,
     onFitScreen: () -> Unit,
+    adaptMacDisplay: Boolean,
+    onToggleMacDisplay: () -> Unit,
     onZoomIn: () -> Unit,
     onZoomOut: () -> Unit,
 ) {
@@ -877,6 +913,20 @@ private fun TopBar(
                         onFitScreen()
                     },
                 )
+                if (session.profile.sshEnabled && !session.viewOnly) {
+                    DropdownMenuItem(
+                        text = { Text("Mac 分辨率跟随手机") },
+                        trailingIcon = {
+                            if (adaptMacDisplay) {
+                                Icon(Icons.Rounded.Check, contentDescription = null, tint = Accent)
+                            }
+                        },
+                        onClick = {
+                            onMenuExpandedChange(false)
+                            onToggleMacDisplay()
+                        },
+                    )
+                }
                 DropdownMenuItem(
                     text = { Text("放大") },
                     leadingIcon = { Icon(Icons.Rounded.ZoomIn, contentDescription = null) },
