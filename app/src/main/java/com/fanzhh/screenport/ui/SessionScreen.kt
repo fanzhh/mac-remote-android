@@ -13,6 +13,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.calculateCentroid
 import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
@@ -34,6 +35,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -69,8 +71,6 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -149,12 +149,13 @@ fun SessionScreen(
     val transform = remember { ViewTransform() }
     var mode by remember { mutableStateOf(com.fanzhh.screenport.data.SessionMode.TOUCHPAD) }
     var keyboardVisible by remember { mutableStateOf(false) }
-    var toolbarVisible by rememberSaveable { mutableStateOf(true) }
     var shortcutsVisible by remember { mutableStateOf(false) }
     var inputText by rememberSaveable { mutableStateOf("") }
     val keyboard = LocalSoftwareKeyboardController.current
     var exitConfirmVisible by remember { mutableStateOf(false) }
-    var menuExpanded by remember { mutableStateOf(false) }
+    var railPopup by remember { mutableStateOf<String?>(null) }
+    var kbOffset by remember { mutableStateOf(Offset.Zero) }
+    var kbPanelSize by remember { mutableStateOf(IntSize.Zero) }
     var sticky by remember { mutableStateOf(KeyModifiers()) }
     val inPip = SessionWindowState.inPip
     var adaptMacDisplay by rememberSaveable { mutableStateOf(false) }
@@ -237,9 +238,9 @@ fun SessionScreen(
         if (session.phase == SessionPhase.CLOSED) onExit()
     }
 
-    LaunchedEffect(session.phase, keyboardVisible, inPip, menuExpanded, shortcutsVisible) {
+    LaunchedEffect(session.phase, keyboardVisible, inPip, railPopup, shortcutsVisible) {
         if (session.phase == SessionPhase.CONNECTED &&
-            !keyboardVisible && !inPip && !menuExpanded && !shortcutsVisible
+            !keyboardVisible && !inPip && railPopup == null && !shortcutsVisible
         ) {
             runCatching { focusRequester.requestFocus() }
         }
@@ -264,6 +265,10 @@ fun SessionScreen(
     }
 
     BackHandler {
+        if (railPopup != null) {
+            railPopup = null
+            return@BackHandler
+        }
         if (keyboardVisible) {
             closeKeyboard()
             return@BackHandler
@@ -296,107 +301,13 @@ fun SessionScreen(
                 modifier = Modifier.fillMaxSize(),
             )
 
-            if (!inPip && toolbarVisible) {
-                TopBar(
-                    session = session,
-                    modifier = Modifier.align(Alignment.TopCenter),
-                    menuExpanded = menuExpanded,
-                    onMenuExpandedChange = { menuExpanded = it },
-                    keyboardVisible = keyboardVisible,
-                    onToggleKeyboard = {
-                        if (!session.viewOnly) {
-                            shortcutsVisible = false
-                            keyboardVisible = !keyboardVisible
-                        }
-                    },
-                    onHideToolbar = { toolbarVisible = false },
-                    onBack = { requestExit() },
-                    onToggleViewOnly = { session.toggleViewOnly() },
-                    onClipboardSync = { session.updateClipboardSync(!session.clipboardSync) },
-                    onRefresh = { session.requestFullFrame() },
-                    onEnterPip = onEnterPip,
-                    onDisconnect = { requestExit() },
-                    onFitScreen = {
-                        transform.zoom = 1f
-                        transform.pan = Offset.Zero
-                    },
-                    adaptMacDisplay = adaptMacDisplay,
-                    viewportSize = viewportSize,
-                    onToggleMacDisplay = { adaptMacDisplay = !adaptMacDisplay },
-                    onZoomIn = {
-                        transform.zoom = (transform.zoom * 1.35f).coerceIn(1f, 6f)
-                    },
-                    onZoomOut = {
-                        transform.zoom = (transform.zoom / 1.35f).coerceIn(1f, 6f)
-                        if (transform.zoom <= 1.01f) transform.pan = Offset.Zero
-                    },
-                )
-            }
-
-            if (!inPip && !toolbarVisible) {
-                Box(
-                    Modifier
-                        .align(Alignment.TopEnd)
-                        .statusBarsPadding()
-                        .padding(horizontal = 10.dp, vertical = 6.dp),
-                ) {
-                    IconButton(
-                        onClick = { toolbarVisible = true },
-                        modifier = Modifier
-                            .size(38.dp)
-                            .clip(RoundedCornerShape(50))
-                            .background(Panel.copy(alpha = 0.72f)),
-                    ) {
-                        Icon(
-                            Icons.Rounded.MoreVert,
-                            contentDescription = "显示工具栏",
-                            tint = TextPrimary,
-                            modifier = Modifier.size(18.dp),
-                        )
-                    }
-                }
-            }
-
-            if (!inPip && session.phase == SessionPhase.CONNECTED && !keyboardVisible) {
-                Box(
-                    Modifier
-                        .align(Alignment.BottomCenter)
-                        .navigationBarsPadding()
-                        .padding(horizontal = 10.dp, vertical = 10.dp),
-                ) {
-                    ControlBar(
-                        mode = mode,
-                        onToggleMode = {
-                            mode = if (mode == com.fanzhh.screenport.data.SessionMode.TOUCHPAD) {
-                                com.fanzhh.screenport.data.SessionMode.DIRECT
-                            } else {
-                                com.fanzhh.screenport.data.SessionMode.TOUCHPAD
-                            }
-                        },
-                        keyboardEnabled = !session.viewOnly,
-                        onToggleKeyboard = {
-                            if (!session.viewOnly) {
-                                shortcutsVisible = false
-                                keyboardVisible = true
-                            }
-                        },
-                        onLeftClick = { session.click(1) },
-                        onRightClick = { session.click(4) },
-                        zoom = transform.zoom,
-                        onFit = {
-                            transform.zoom = 1f
-                            transform.pan = Offset.Zero
-                        },
-                    )
-                }
-            }
-
             if (!inPip && keyboardVisible && !session.viewOnly && session.phase == SessionPhase.CONNECTED) {
                 val inputFocus = remember { FocusRequester() }
                 LaunchedEffect(Unit) {
                     inputFocus.requestFocus()
                     keyboard?.show()
                 }
+                val maxUp = (viewportSize.height - kbPanelSize.height).toFloat()
                 Column(
                     Modifier
                         .align(Alignment.BottomCenter)
@@ -408,8 +319,25 @@ fun SessionScreen(
                         )
                         .clip(RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp))
                         .background(Panel.copy(alpha = 0.85f))
+                        .onSizeChanged { kbPanelSize = it }
+                        .offset { IntOffset(kbOffset.x.roundToInt(), kbOffset.y.roundToInt()) }
+                        .pointerInput(Unit) {
+                            detectDragGestures(onDrag = { change, drag ->
+                                change.consume()
+                                val nextY = (kbOffset.y + drag.y).coerceIn(-maxUp.coerceAtLeast(0f), 0f)
+                                kbOffset = Offset(kbOffset.x, nextY)
+                            })
+                        }
                         .padding(horizontal = 10.dp, vertical = 4.dp),
                 ) {
+                    Box(
+                        Modifier
+                            .align(Alignment.CenterHorizontally)
+                            .padding(vertical = 3.dp)
+                            .size(width = 40.dp, height = 4.dp)
+                            .clip(RoundedCornerShape(50))
+                            .background(TextTertiary.copy(alpha = 0.55f)),
+                    )
                     if (!imeVisible) {
                         KeyboardPanel(
                             sticky = sticky,
@@ -443,6 +371,275 @@ fun SessionScreen(
                                 inputText = ""
                             }
                         },
+                    )
+                }
+            }
+
+            if (!inPip && railPopup != null) {
+                Box(Modifier.matchParentSize().clickable { railPopup = null })
+            }
+
+            if (!inPip && railPopup != null) {
+                Column(
+                    Modifier
+                        .align(Alignment.CenterEnd)
+                        .padding(end = 64.dp, top = 8.dp, bottom = 8.dp)
+                        .widthIn(max = 320.dp)
+                        .heightIn(max = 420.dp)
+                        .verticalScroll(rememberScrollState())
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(Panel.copy(alpha = 0.88f))
+                        .border(1.dp, PanelBorder.copy(alpha = 0.6f), RoundedCornerShape(18.dp))
+                        .padding(6.dp),
+                ) {
+                    when (railPopup) {
+                        "pointer" -> {
+                            Box(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(AccentSoft)
+                                    .clickable {
+                                        mode = if (mode == com.fanzhh.screenport.data.SessionMode.TOUCHPAD) {
+                                            com.fanzhh.screenport.data.SessionMode.DIRECT
+                                        } else {
+                                            com.fanzhh.screenport.data.SessionMode.TOUCHPAD
+                                        }
+                                    }
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(
+                                        Icons.Rounded.TouchApp,
+                                        contentDescription = null,
+                                        tint = Accent,
+                                        modifier = Modifier.size(17.dp),
+                                    )
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(
+                                        if (mode == com.fanzhh.screenport.data.SessionMode.TOUCHPAD) "触控板模式" else "直接操作模式",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = TextPrimary,
+                                    )
+                                }
+                            }
+                            Spacer(Modifier.height(6.dp))
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                BarButton(
+                                    label = "左键",
+                                    icon = null,
+                                    modifier = Modifier.weight(1f),
+                                    onClick = { session.click(1) },
+                                )
+                                BarButton(
+                                    label = "右键",
+                                    icon = null,
+                                    modifier = Modifier.weight(1f),
+                                    onClick = { session.click(4) },
+                                )
+                            }
+                        }
+
+                        "zoom" -> {
+                            PopupAction("适合屏幕", Icons.Rounded.FitScreen) {
+                                transform.zoom = 1f
+                                transform.pan = Offset.Zero
+                            }
+                            PopupAction("放大", Icons.Rounded.ZoomIn) {
+                                transform.zoom = (transform.zoom * 1.35f).coerceIn(1f, 6f)
+                            }
+                            PopupAction("缩小", Icons.Rounded.ZoomOut) {
+                                transform.zoom = (transform.zoom / 1.35f).coerceIn(1f, 6f)
+                                if (transform.zoom <= 1.01f) transform.pan = Offset.Zero
+                            }
+                        }
+
+                        else -> {
+                            Text(
+                                text = session.desktopName,
+                                style = MaterialTheme.typography.titleMedium,
+                                color = TextPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.padding(horizontal = 10.dp),
+                            ) {
+                                Box(
+                                    Modifier
+                                        .size(6.dp)
+                                        .clip(RoundedCornerShape(50))
+                                        .background(
+                                            when (session.phase) {
+                                                SessionPhase.CONNECTED -> Success
+                                                SessionPhase.CONNECTING -> Warning
+                                                else -> Danger
+                                            },
+                                        ),
+                                )
+                                Spacer(Modifier.width(5.dp))
+                                Text(
+                                    text = when (session.phase) {
+                                        SessionPhase.CONNECTED -> buildString {
+                                            append("${session.remoteWidth}×${session.remoteHeight}")
+                                            if (session.authMethod.isNotBlank()) {
+                                                append(" · ")
+                                                append(session.authMethod)
+                                            }
+                                        }
+
+                                        SessionPhase.CONNECTING -> session.stage
+                                        else -> "未连接"
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = TextSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                if (session.profile.sshEnabled) {
+                                    Icon(
+                                        Icons.Rounded.Lock,
+                                        contentDescription = "SSH 加密",
+                                        tint = Success,
+                                        modifier = Modifier.size(11.dp),
+                                    )
+                                }
+                            }
+                            if (session.phase == SessionPhase.CONNECTED) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                ) {
+                                    SmallPill(
+                                        text = "${session.framesPerSecond} fps",
+                                        color = Success,
+                                        background = SuccessSoft,
+                                    )
+                                    Spacer(Modifier.width(6.dp))
+                                    SmallPill(
+                                        text = formatRate(session.bytesPerSecond),
+                                        color = TextSecondary,
+                                    )
+                                }
+                            }
+                            HorizontalDivider(color = PanelBorder)
+                            PopupToggle(
+                                label = "观察模式",
+                                icon = Icons.Rounded.VisibilityOff,
+                                active = session.viewOnly,
+                                onClick = { session.toggleViewOnly() },
+                            )
+                            PopupToggle(
+                                label = "同步剪贴板",
+                                icon = Icons.Rounded.ContentPaste,
+                                active = session.clipboardSync,
+                                onClick = { session.updateClipboardSync(!session.clipboardSync) },
+                            )
+                            if (session.profile.sshEnabled && !session.viewOnly) {
+                                PopupToggle(
+                                    label = "Mac 分辨率跟随手机",
+                                    icon = Icons.Rounded.FitScreen,
+                                    active = adaptMacDisplay,
+                                    onClick = { adaptMacDisplay = !adaptMacDisplay },
+                                )
+                            }
+                            if (session.profile.appleVirtualDisplay) {
+                                Text(
+                                    text = "虚拟显示器 ${session.remoteWidth}×${session.remoteHeight}\n" +
+                                        "手机窗口 ${viewportSize.width}×${viewportSize.height}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = TextTertiary,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                )
+                            }
+                            PopupAction("刷新画面", Icons.Rounded.Refresh) {
+                                session.requestFullFrame()
+                            }
+                            if (onEnterPip != null) {
+                                PopupAction("画中画", Icons.Rounded.PictureInPictureAlt) {
+                                    onEnterPip()
+                                }
+                            }
+                            HorizontalDivider(color = PanelBorder)
+                            PopupAction("断开连接", Icons.Rounded.ArrowBack, danger = true) {
+                                requestExit()
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (!inPip) {
+                Column(
+                    Modifier
+                        .align(Alignment.CenterEnd)
+                        .statusBarsPadding()
+                        .navigationBarsPadding()
+                        .padding(end = 8.dp, top = 8.dp, bottom = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    RailIcon(
+                        icon = Icons.Rounded.ArrowBack,
+                        contentDescription = "退出会话",
+                        onClick = { requestExit() },
+                    )
+                    RailIcon(
+                        icon = Icons.Rounded.Keyboard,
+                        contentDescription = "键盘",
+                        active = keyboardVisible,
+                        enabled = !session.viewOnly,
+                        onClick = {
+                            if (!session.viewOnly) {
+                                shortcutsVisible = false
+                                railPopup = null
+                                keyboardVisible = !keyboardVisible
+                            }
+                        },
+                    )
+                    RailIcon(
+                        icon = Icons.Rounded.TouchApp,
+                        contentDescription = "指针控制",
+                        active = railPopup == "pointer",
+                        onClick = { railPopup = if (railPopup == "pointer") null else "pointer" },
+                    )
+                    RailIcon(
+                        icon = Icons.Rounded.FitScreen,
+                        contentDescription = "缩放",
+                        active = railPopup == "zoom",
+                        onClick = { railPopup = if (railPopup == "zoom") null else "zoom" },
+                    )
+                    RailIcon(
+                        icon = Icons.Rounded.Refresh,
+                        contentDescription = "刷新画面",
+                        onClick = { session.requestFullFrame() },
+                    )
+                    RailIcon(
+                        icon = if (session.viewOnly) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                        contentDescription = "观察模式",
+                        active = session.viewOnly,
+                        onClick = { session.toggleViewOnly() },
+                    )
+                    RailIcon(
+                        icon = Icons.Rounded.ContentPaste,
+                        contentDescription = "剪贴板同步",
+                        active = session.clipboardSync,
+                        onClick = { session.updateClipboardSync(!session.clipboardSync) },
+                    )
+                    if (onEnterPip != null) {
+                        RailIcon(
+                            icon = Icons.Rounded.PictureInPictureAlt,
+                            contentDescription = "画中画",
+                            onClick = { onEnterPip() },
+                        )
+                    }
+                    RailIcon(
+                        icon = Icons.Rounded.MoreVert,
+                        contentDescription = "更多",
+                        active = railPopup == "menu",
+                        onClick = { railPopup = if (railPopup == "menu") null else "menu" },
                     )
                 }
             }
@@ -858,356 +1055,106 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawCursor(x: Float
 }
 
 // ---------------------------------------------------------------------------
-// Chrome
+// Chrome: right-edge icon rail + popup panels
 // ---------------------------------------------------------------------------
 
 @Composable
-private fun TopBar(
-    session: SessionViewModel,
-    modifier: Modifier = Modifier,
-    menuExpanded: Boolean,
-    onMenuExpandedChange: (Boolean) -> Unit,
-    keyboardVisible: Boolean,
-    onToggleKeyboard: () -> Unit,
-    onHideToolbar: () -> Unit,
-    onBack: () -> Unit,
-    onToggleViewOnly: () -> Unit,
-    onClipboardSync: () -> Unit,
-    onRefresh: () -> Unit,
-    onEnterPip: (() -> Unit)?,
-    onDisconnect: () -> Unit,
-    onFitScreen: () -> Unit,
-    adaptMacDisplay: Boolean,
-    viewportSize: IntSize,
-    onToggleMacDisplay: () -> Unit,
-    onZoomIn: () -> Unit,
-    onZoomOut: () -> Unit,
+private fun RailIcon(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    contentDescription: String,
+    active: Boolean = false,
+    enabled: Boolean = true,
+    onClick: () -> Unit,
+) {
+    Box(
+        Modifier
+            .size(44.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(if (active) Accent.copy(alpha = 0.85f) else Panel.copy(alpha = 0.5f))
+            .clickable(enabled = enabled, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            icon,
+            contentDescription = contentDescription,
+            tint = when {
+                active -> OnAccent
+                enabled -> TextPrimary
+                else -> TextTertiary
+            },
+            modifier = Modifier.size(20.dp),
+        )
+    }
+}
+
+@Composable
+private fun PopupToggle(
+    label: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    active: Boolean,
+    onClick: () -> Unit,
 ) {
     Row(
-        modifier = modifier
+        Modifier
             .fillMaxWidth()
-            .background(Panel.copy(alpha = 0.72f))
-            .statusBarsPadding()
-            .padding(start = 4.dp, end = 4.dp, top = 2.dp, bottom = 14.dp),
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        IconButton(onClick = onBack) {
-            Icon(Icons.Rounded.ArrowBack, contentDescription = "返回", tint = TextPrimary)
-        }
-        Column(Modifier.weight(1f)) {
-            Text(
-                text = session.desktopName,
-                style = MaterialTheme.typography.titleMedium,
-                color = TextPrimary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                val dotColor = when (session.phase) {
-                    SessionPhase.CONNECTED -> Success
-                    SessionPhase.CONNECTING -> Warning
-                    else -> Danger
-                }
-                Box(
-                    Modifier
-                        .size(6.dp)
-                        .clip(RoundedCornerShape(50))
-                        .background(dotColor),
-                )
-                Spacer(Modifier.width(5.dp))
-                Text(
-                    text = when (session.phase) {
-                        SessionPhase.CONNECTED -> buildString {
-                            append("${session.remoteWidth}×${session.remoteHeight}")
-                            if (session.authMethod.isNotBlank()) {
-                                append(" · ")
-                                append(session.authMethod)
-                            }
-                        }
-
-                        SessionPhase.CONNECTING -> session.stage
-                        else -> "未连接"
-                    },
-                    style = MaterialTheme.typography.labelSmall,
-                    color = TextSecondary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                if (session.profile.sshEnabled) {
-                    Spacer(Modifier.width(6.dp))
-                    Icon(
-                        Icons.Rounded.Lock,
-                        contentDescription = "SSH 加密",
-                        tint = Success,
-                        modifier = Modifier.size(11.dp),
-                    )
-                }
-            }
-        }
-
-        if (session.phase == SessionPhase.CONNECTED) {
-            SmallPill(
-                text = "${session.framesPerSecond} fps",
-                color = Success,
-                background = SuccessSoft,
-            )
-            Spacer(Modifier.width(6.dp))
-            SmallPill(
-                text = formatRate(session.bytesPerSecond),
-                color = TextSecondary,
-            )
-        }
-
-        if (session.viewOnly) {
-            Spacer(Modifier.width(4.dp))
-            Icon(
-                Icons.Rounded.VisibilityOff,
-                contentDescription = "观察模式",
-                tint = Warning,
-                modifier = Modifier.size(17.dp),
-            )
-        }
-
-        Box {
-            IconButton(onClick = { onMenuExpandedChange(true) }) {
-                Icon(Icons.Rounded.MoreVert, contentDescription = "更多", tint = TextPrimary)
-            }
-            DropdownMenu(
-                expanded = menuExpanded,
-                onDismissRequest = { onMenuExpandedChange(false) },
-                containerColor = PanelSoft,
-            ) {
-                DropdownMenuItem(
-                    text = { Text(if (keyboardVisible) "隐藏键盘" else "显示键盘") },
-                    leadingIcon = {
-                        Icon(
-                            if (keyboardVisible) Icons.Rounded.KeyboardHide else Icons.Rounded.Keyboard,
-                            contentDescription = null,
-                        )
-                    },
-                    onClick = {
-                        onMenuExpandedChange(false)
-                        onToggleKeyboard()
-                    },
-                )
-                DropdownMenuItem(
-                    text = { Text("查看观察模式") },
-                    leadingIcon = {
-                        Icon(
-                            if (session.viewOnly) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
-                            contentDescription = null,
-                        )
-                    },
-                    trailingIcon = {
-                        if (session.viewOnly) {
-                            Icon(Icons.Rounded.Check, contentDescription = null, tint = Accent)
-                        }
-                    },
-                    onClick = {
-                        onMenuExpandedChange(false)
-                        onToggleViewOnly()
-                    },
-                )
-                DropdownMenuItem(
-                    text = { Text("同步剪贴板") },
-                    leadingIcon = { Icon(Icons.Rounded.ContentPaste, contentDescription = null) },
-                    trailingIcon = {
-                        if (session.clipboardSync) {
-                            Icon(Icons.Rounded.Check, contentDescription = null, tint = Accent)
-                        }
-                    },
-                    onClick = {
-                        onMenuExpandedChange(false)
-                        onClipboardSync()
-                    },
-                )
-                DropdownMenuItem(
-                    text = { Text("适合屏幕") },
-                    leadingIcon = { Icon(Icons.Rounded.FitScreen, contentDescription = null) },
-                    onClick = {
-                        onMenuExpandedChange(false)
-                        onFitScreen()
-                    },
-                )
-                if (session.profile.appleVirtualDisplay) {
-                    DropdownMenuItem(
-                        text = {
-                            Text(
-                                "虚拟显示器：${session.remoteWidth}×${session.remoteHeight}\n" +
-                                    "手机窗口：${viewportSize.width}×${viewportSize.height}",
-                            )
-                        },
-                        onClick = { onMenuExpandedChange(false) },
-                    )
-                } else if (session.profile.sshEnabled && !session.viewOnly) {
-                    DropdownMenuItem(
-                        text = { Text("Mac 分辨率跟随手机") },
-                        trailingIcon = {
-                            if (adaptMacDisplay) {
-                                Icon(Icons.Rounded.Check, contentDescription = null, tint = Accent)
-                            }
-                        },
-                        onClick = {
-                            onMenuExpandedChange(false)
-                            onToggleMacDisplay()
-                        },
-                    )
-                }
-                DropdownMenuItem(
-                    text = { Text("放大") },
-                    leadingIcon = { Icon(Icons.Rounded.ZoomIn, contentDescription = null) },
-                    onClick = {
-                        onMenuExpandedChange(false)
-                        onZoomIn()
-                    },
-                )
-                DropdownMenuItem(
-                    text = { Text("缩小") },
-                    leadingIcon = { Icon(Icons.Rounded.ZoomOut, contentDescription = null) },
-                    onClick = {
-                        onMenuExpandedChange(false)
-                        onZoomOut()
-                    },
-                )
-                DropdownMenuItem(
-                    text = { Text("刷新画面") },
-                    leadingIcon = { Icon(Icons.Rounded.Refresh, contentDescription = null) },
-                    onClick = {
-                        onMenuExpandedChange(false)
-                        onRefresh()
-                    },
-                )
-                DropdownMenuItem(
-                    text = { Text("隐藏顶部工具栏") },
-                    leadingIcon = { Icon(Icons.Rounded.VisibilityOff, contentDescription = null) },
-                    onClick = {
-                        onMenuExpandedChange(false)
-                        onHideToolbar()
-                    },
-                )
-                if (onEnterPip != null) {
-                    DropdownMenuItem(
-                        text = { Text("画中画") },
-                        leadingIcon = {
-                            Icon(Icons.Rounded.PictureInPictureAlt, contentDescription = null)
-                        },
-                        onClick = {
-                            onMenuExpandedChange(false)
-                            onEnterPip()
-                        },
-                    )
-                }
-                HorizontalDivider(color = PanelBorder)
-                DropdownMenuItem(
-                    text = { Text("断开连接", color = Danger) },
-                    leadingIcon = {
-                        Icon(Icons.Rounded.ArrowBack, contentDescription = null, tint = Danger)
-                    },
-                    onClick = {
-                        onMenuExpandedChange(false)
-                        onDisconnect()
-                    },
-                )
-            }
+        Icon(icon, contentDescription = null, tint = TextSecondary, modifier = Modifier.size(18.dp))
+        Spacer(Modifier.width(8.dp))
+        Text(
+            label,
+            style = MaterialTheme.typography.bodyMedium,
+            color = TextPrimary,
+            modifier = Modifier.weight(1f),
+        )
+        if (active) {
+            Icon(Icons.Rounded.Check, contentDescription = null, tint = Accent, modifier = Modifier.size(18.dp))
         }
     }
 }
 
 @Composable
-private fun ControlBar(
-    mode: com.fanzhh.screenport.data.SessionMode,
-    onToggleMode: () -> Unit,
-    keyboardEnabled: Boolean,
-    onToggleKeyboard: () -> Unit,
-    onLeftClick: () -> Unit,
-    onRightClick: () -> Unit,
-    zoom: Float,
-    onFit: () -> Unit,
+private fun PopupAction(
+    label: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    danger: Boolean = false,
+    onClick: () -> Unit,
 ) {
     Row(
-        modifier = Modifier
+        Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(22.dp))
-            .background(Panel)
-            .border(1.dp, PanelBorder, RoundedCornerShape(22.dp))
-            .padding(horizontal = 8.dp, vertical = 7.dp),
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(
-            Modifier
-                .clip(RoundedCornerShape(14.dp))
-                .background(AccentSoft)
-                .clickable(onClick = onToggleMode)
-                .padding(horizontal = 12.dp, vertical = 9.dp),
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    Icons.Rounded.TouchApp,
-                    contentDescription = null,
-                    tint = Accent,
-                    modifier = Modifier.size(17.dp),
-                )
-                Spacer(Modifier.width(6.dp))
-                Text(
-                    if (mode == com.fanzhh.screenport.data.SessionMode.TOUCHPAD) "触控板" else "直接操作",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = TextPrimary,
-                )
-            }
-        }
-        Spacer(Modifier.weight(1f))
-        BarButton(label = "左", icon = null, onClick = onLeftClick)
-        Spark(6.dp)
-        BarButton(label = "右", icon = null, onClick = onRightClick)
-        Spark(6.dp)
-        if (zoom > 1.01f) {
-            IconButton(
-                onClick = onFit,
-                modifier = Modifier
-                    .size(40.dp)
-                    .clip(RoundedCornerShape(13.dp))
-                    .background(PanelSoft),
-            ) {
-                Icon(
-                    Icons.Rounded.FitScreen,
-                    contentDescription = "适合屏幕",
-                    tint = TextSecondary,
-                    modifier = Modifier.size(19.dp),
-                )
-            }
-            Spark(6.dp)
-        }
-        IconButton(
-            onClick = onToggleKeyboard,
-            enabled = keyboardEnabled,
-            modifier = Modifier
-                .size(42.dp)
-                .clip(RoundedCornerShape(13.dp))
-                .background(PanelSoft),
-        ) {
-            Icon(
-                Icons.Rounded.Keyboard,
-                contentDescription = "打开手机键盘",
-                tint = if (keyboardEnabled) TextPrimary else TextTertiary,
-                modifier = Modifier.size(21.dp),
-            )
-        }
+        Icon(
+            icon,
+            contentDescription = null,
+            tint = if (danger) Danger else TextSecondary,
+            modifier = Modifier.size(18.dp),
+        )
+        Spacer(Modifier.width(8.dp))
+        Text(
+            label,
+            style = MaterialTheme.typography.bodyMedium,
+            color = if (danger) Danger else TextPrimary,
+        )
     }
-}
-
-@Composable
-private fun Spark(width: androidx.compose.ui.unit.Dp) {
-    Spacer(Modifier.width(width))
 }
 
 @Composable
 private fun BarButton(
     label: String,
     icon: androidx.compose.ui.graphics.vector.ImageVector?,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
     Row(
-        Modifier
+        modifier
             .clip(RoundedCornerShape(13.dp))
             .background(PanelSoft)
             .clickable(onClick = onClick)
