@@ -39,6 +39,12 @@ class RfbClient(
     private val random = SecureRandom()
     private val writeLock = Any()
     private val pixelsLock = Any()
+    private val displayLock = Any()
+    private var virtualLayoutReceived = false
+    private var displayResizeInProgress = false
+    private var fullFramePending = false
+    private var requestedDisplaySize: Pair<Int, Int>? = null
+    private var lastRequestedDisplaySize: Pair<Int, Int>? = null
 
     @Volatile
     private var closed = false
@@ -76,7 +82,11 @@ class RfbClient(
 
     fun connect() {
         val serverMinor = readServerVersion()
+        if (options.appleVirtualDisplay && serverMinor != 889) {
+            throw RfbException("Mac 未提供 Apple RFB 003.889，无法使用实验虚拟显示器")
+        }
         val minor = when {
+            options.appleVirtualDisplay -> 889
             serverMinor >= 8 -> 8
             serverMinor == 7 -> 7
             else -> 3
@@ -85,13 +95,20 @@ class RfbClient(
         securityHandshake(minor)
 
         // ClientInit: shared desktop.
-        output.writeByte(if (options.shared) 1 else 0)
+        output.writeByte(if (options.appleVirtualDisplay) 0x81 else if (options.shared) 1 else 0)
         output.flush()
 
         readServerInit()
+        if (options.appleVirtualDisplay) {
+            writeMessage { writeAppleDisplayConfiguration(3840, 2160, dynamic = false) }
+        }
         sendSetPixelFormat()
         sendSetEncodings()
-        sendUpdateRequest(incremental = false)
+        if (options.appleVirtualDisplay) {
+            while (!closed && !virtualLayoutReceived) readServerMessage()
+        } else {
+            sendUpdateRequest(incremental = false)
+        }
         callbacks.onConnected(desktopName, width, height)
     }
 
@@ -127,7 +144,16 @@ class RfbClient(
             offered = listOf(type)
         }
 
-        val chosen = chooseSecurity(offered)
+        val chosen = if (options.appleVirtualDisplay) {
+            if (30 !in offered || credentials.username.isBlank() || credentials.password.isBlank() ||
+                credentials.authMode !in setOf(AuthMode.AUTO, AuthMode.MAC_ACCOUNT)
+            ) {
+                throw RfbException("Mac 虚拟显示器需要使用 Mac 登录账户认证")
+            }
+            30
+        } else {
+            chooseSecurity(offered)
+        }
         if (minor >= 7) {
             output.writeByte(chosen)
             output.flush()
@@ -150,7 +176,7 @@ class RfbClient(
         if (needsSecurityResult) {
             val result = input.readInt()
             if (result != 0) {
-                val reason = if (minor >= 8) readReason() else ""
+                val reason = if (minor == 8) readReason() else ""
                 throw RfbException(reason.ifBlank { "认证失败（错误码 $result）" })
             }
         }
@@ -294,7 +320,17 @@ class RfbClient(
         if (nameLength < 0 || nameLength > 1024 * 1024) throw RfbException("桌面名称长度异常")
         val nameBytes = ByteArray(nameLength)
         input.readFully(nameBytes)
-        desktopName = decodeText(nameBytes).trim('\u0000', ' ')
+        val nameOffset = if (options.appleVirtualDisplay) {
+            val capabilityByte = 6 + APPLE_DISPLAY_CONFIGURATION / 8
+            val capabilityBit = 1 shl (7 - APPLE_DISPLAY_CONFIGURATION % 8)
+            if (nameBytes.size < 22 || nameBytes[capabilityByte].toInt() and capabilityBit == 0) {
+                throw RfbException("Mac 未公布虚拟显示器配置能力")
+            }
+            22
+        } else {
+            0
+        }
+        desktopName = decodeText(nameBytes.copyOfRange(nameOffset, nameBytes.size)).trim('\u0000', ' ')
         pixels = IntArray(width * height)
     }
 
@@ -322,8 +358,13 @@ class RfbClient(
     private fun sendSetEncodings() {
         output.writeByte(2)
         output.writeByte(0)
-        output.writeShort(options.encodings.size)
-        options.encodings.forEach { output.writeInt(it) }
+        val encodings = if (options.appleVirtualDisplay) {
+            intArrayOf(16, 1, 0, APPLE_DISPLAY_INFO, APPLE_DISPLAY_LAYOUT)
+        } else {
+            options.encodings
+        }
+        output.writeShort(encodings.size)
+        encodings.forEach { output.writeInt(it) }
         output.flush()
     }
 
@@ -332,14 +373,16 @@ class RfbClient(
     // ---------------------------------------------------------------------
 
     fun loop() {
-        while (!closed) {
-            when (val messageType = input.readUnsignedByte()) {
-                0 -> handleFramebufferUpdate()
-                1 -> handleSetColourMapEntries()
-                2 -> callbacks.onBell()
-                3 -> handleServerCutText()
-                else -> throw RfbException("收到未知的 RFB 消息类型：$messageType")
-            }
+        while (!closed) readServerMessage()
+    }
+
+    private fun readServerMessage() {
+        when (val messageType = input.readUnsignedByte()) {
+            0 -> handleFramebufferUpdate()
+            1 -> handleSetColourMapEntries()
+            2 -> callbacks.onBell()
+            3 -> handleServerCutText()
+            else -> throw RfbException("收到未知的 RFB 消息类型：$messageType")
         }
     }
 
@@ -365,6 +408,7 @@ class RfbClient(
         input.readUnsignedByte() // padding
         val rectCount = input.readUnsignedShort()
         var dirty: DirtyRect? = null
+        var newVirtualSize: Pair<Int, Int>? = null
 
         repeat(rectCount) {
             val x = input.readUnsignedShort()
@@ -389,6 +433,22 @@ class RfbClient(
                     decodeZrle(x, y, w, h)
                     dirty = accumulate(dirty, x, y, w, h)
                 }
+                APPLE_DISPLAY_INFO -> {
+                    if (!options.appleVirtualDisplay) throw RfbException("收到未协商的显示信息")
+                    skipFully(8)
+                    skipFully(input.readUnsignedShort() * 28)
+                }
+                APPLE_DISPLAY_LAYOUT -> {
+                    if (!options.appleVirtualDisplay) throw RfbException("收到未协商的显示布局")
+                    val length = input.readUnsignedShort()
+                    if (length !in 20..1420) throw RfbException("Mac 显示布局长度异常")
+                    val layout = ByteArray(length)
+                    input.readFully(layout)
+                    val fields = ByteBuffer.wrap(layout)
+                    val displayWidth = fields.getShort(6).toInt() and 0xffff
+                    val displayHeight = fields.getShort(8).toInt() and 0xffff
+                    if (fields.getInt(14) and 1 != 0) newVirtualSize = displayWidth to displayHeight
+                }
                 -223 -> {
                     if (w > 0 && h > 0) {
                         applyResize(w, h)
@@ -399,9 +459,51 @@ class RfbClient(
             }
         }
 
-        framesReceived++
-        callbacks.onFrame(dirty)
-        sendUpdateRequest(incremental = true)
+        if (options.appleVirtualDisplay) {
+            synchronized(displayLock) {
+                val size = newVirtualSize
+                if (size != null) {
+                    virtualLayoutReceived = true
+                    displayResizeInProgress = false
+                    if (size != (width to height)) applyResize(size.first, size.second)
+                    dirty = DirtyRect(0, 0, width, height)
+                    writeMessage { writeAppleUpdateArming(width, height) }
+                    requestFullFrame()
+                } else if (virtualLayoutReceived && dirty != null) {
+                    fullFramePending = false
+                    sendPendingDisplaySize()
+                }
+            }
+        } else {
+            sendUpdateRequest(incremental = true)
+        }
+        if (!options.appleVirtualDisplay || virtualLayoutReceived) {
+            framesReceived++
+            callbacks.onFrame(dirty)
+        }
+    }
+
+    internal fun requestVirtualDisplaySize(width: Int, height: Int) {
+        if (!options.appleVirtualDisplay || width <= 0 || height <= 0) return
+        val size = width.coerceIn(800, 3840) to height.coerceIn(600, 3840)
+        synchronized(displayLock) {
+            requestedDisplaySize = size
+            sendPendingDisplaySize()
+        }
+    }
+
+    private fun sendPendingDisplaySize() {
+        val size = requestedDisplaySize ?: return
+        if (!virtualLayoutReceived || displayResizeInProgress || fullFramePending ||
+            size == lastRequestedDisplaySize || size == (width to height)
+        ) return
+        lastRequestedDisplaySize = size
+        displayResizeInProgress = true
+        writeMessage {
+            // Remove any old-size push region before the Mac shrinks the framebuffer.
+            writeAppleUpdateArming(1, 1)
+            writeAppleDisplayConfiguration(size.first, size.second, dynamic = true)
+        }
     }
 
     private fun accumulate(current: DirtyRect?, x: Int, y: Int, w: Int, h: Int): DirtyRect {
@@ -538,13 +640,14 @@ class RfbClient(
     }
 
     fun requestFullFrame() {
-        writeMessage {
-            writeByte(3)
-            writeByte(0)
-            writeShort(0)
-            writeShort(0)
-            writeShort(width)
-            writeShort(height)
+        if (options.appleVirtualDisplay) {
+            synchronized(displayLock) {
+                if (!virtualLayoutReceived || displayResizeInProgress || fullFramePending) return
+                fullFramePending = true
+                sendUpdateRequest(incremental = false)
+            }
+        } else {
+            sendUpdateRequest(incremental = false)
         }
     }
 
@@ -554,7 +657,12 @@ class RfbClient(
         val py = y.coerceIn(0, height - 1)
         writeMessage {
             writeByte(5)
-            writeByte(buttonMask and 0xFF)
+            val mask = if (options.appleVirtualDisplay) {
+                (buttonMask and 6.inv()) or ((buttonMask and 2) shl 1) or ((buttonMask and 4) shr 1)
+            } else {
+                buttonMask
+            }
+            writeByte(mask and 0xff)
             writeShort(px)
             writeShort(py)
         }
@@ -565,7 +673,7 @@ class RfbClient(
             writeByte(4)
             writeByte(if (down) 1 else 0)
             writeShort(0)
-            writeInt(keysym)
+            writeInt(if (options.appleVirtualDisplay && keysym in 0xffe9..0xffea) keysym - 2 else keysym)
         }
     }
 

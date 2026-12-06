@@ -95,6 +95,7 @@ fun EditorScreen(
     var password by remember(initial?.id) { mutableStateOf(initial?.password.orEmpty()) }
     var showPassword by remember { mutableStateOf(false) }
 
+    var appleVirtualDisplay by remember(initial?.id) { mutableStateOf(initial?.appleVirtualDisplay ?: false) }
     var sshEnabled by remember(initial?.id) { mutableStateOf(initial?.sshEnabled ?: false) }
     var sshHost by remember(initial?.id) { mutableStateOf(initial?.sshHost.orEmpty()) }
     var sshPortText by remember(initial?.id) {
@@ -163,6 +164,7 @@ fun EditorScreen(
                 authMode = authMode,
                 viewOnly = viewOnly,
                 sshEnabled = sshEnabled,
+                appleVirtualDisplay = sshEnabled && appleVirtualDisplay,
                 sshHost = sshHost.trim(),
                 sshPort = sshPortValue ?: 22,
                 sshUser = sshUser.trim(),
@@ -353,6 +355,16 @@ fun EditorScreen(
                     }
 
                     if (sshEnabled) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text("Mac 虚拟显示器（实验）", modifier = Modifier.weight(1f))
+                            Switch(
+                                checked = appleVirtualDisplay,
+                                onCheckedChange = { appleVirtualDisplay = it },
+                            )
+                        }
                         Spacer(Modifier.height(13.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             ScreenPortField(

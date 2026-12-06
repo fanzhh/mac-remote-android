@@ -28,6 +28,7 @@ import com.fanzhh.screenport.protocol.KeyModifiers
 import com.fanzhh.screenport.protocol.RfbCallbacks
 import com.fanzhh.screenport.protocol.RfbClient
 import com.fanzhh.screenport.protocol.RfbException
+import com.fanzhh.screenport.protocol.RfbOptions
 import com.fanzhh.screenport.protocol.X11Keys
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -85,6 +86,10 @@ class SessionViewModel(
     private val displayResizeMutex = Mutex()
 
     suspend fun adaptMacDisplay(width: Int, height: Int) {
+        if (profile.appleVirtualDisplay && profile.sshEnabled) {
+            withContext(Dispatchers.IO) { rfb?.requestVirtualDisplaySize(width, height) }
+            return
+        }
         val sshTransport = transport as? SshTransport ?: throw IOException("请先启用 SSH 隧道")
         withContext(Dispatchers.IO) {
             displayResizeMutex.withLock {
@@ -278,10 +283,13 @@ class SessionViewModel(
                             allowNone = profile.authMode == AuthMode.NONE,
                         ),
                         callbacks = callbacks,
+                        options = RfbOptions(appleVirtualDisplay = profile.appleVirtualDisplay && profile.sshEnabled),
                     )
                     rfb = newClient
                     try {
+                        if (profile.appleVirtualDisplay && profile.sshEnabled) newSocket.soTimeout = 20_000
                         newClient.connect()
+                        newSocket.soTimeout = 0
                     } catch (failure: EOFException) {
                         if (!profile.sshEnabled) throw failure
                         throw RfbException(

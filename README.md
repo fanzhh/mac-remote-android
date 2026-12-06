@@ -3,7 +3,7 @@
 ScreenPort 是一个面向 Android 手机 / 平板的 macOS 远程桌面客户端：通过 macOS 自带的“屏幕共享”连接家中的 Mac，支持 Apple 账户认证、SSH 隧道、触控板 / 直接点按、外接键盘、剪贴板同步与画中画。
 
 - 应用包名：`com.fanzhh.screenport`
-- 版本：1.0.2（versionCode 3）
+- 版本：1.0.3（versionCode 4）
 - 最低系统：Android 8.0（API 26），目标 API 35
 - 技术栈：Kotlin + Jetpack Compose（Material 3）+ 自研 RFB 客户端 + sshj
 
@@ -47,7 +47,7 @@ ScreenPort 是一个面向 Android 手机 / 平板的 macOS 远程桌面客户�
 ### 直接安装
 
 ```bash
-adb install -r screenport-1.0.2-debug.apk
+adb install -r screenport-1.0.3-debug.apk
 ```
 
 或在手机上允许“安装未知来源应用”后点击 APK 安装。当前交付的是 debug 签名包，适合自用测试；上架或长期分发请自行配置 release 签名。
@@ -84,6 +84,10 @@ echo "sdk.dir=/path/to/Android/Sdk" > local.properties
 6. 底部键盘按钮打开屏幕键盘；右上角键盘图标可打开快捷键面板。
 
 ### 让 Mac 分辨率跟随手机
+
+**Mac 虚拟显示器（实验）**：在电脑配置中启用 SSH 隧道及此开关，使用 Mac 登录账户连接。ScreenPort 会通过 Apple 的屏幕共享协议请求一个虚拟显示器，随后根据手机窗口宽高发送调整请求。无需安装 `displayplacer`。此模式需要支持虚拟显示器的 Apple 芯片 Mac，兼容性取决于 macOS 版本和主机接受的尺寸。重连前可在电脑配置中关闭此开关，恢复标准连接。
+
+**调整实体显示器**：
 
 1. 在 Mac 上运行 `brew install displayplacer`，并打开 **系统设置 → 通用 → 共享 → 远程登录**。
 2. 在 ScreenPort 的电脑配置中启用 **SSH 隧道**，使用已登录 Mac 桌面的账户连接。

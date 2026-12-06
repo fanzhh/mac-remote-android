@@ -147,13 +147,16 @@ fun SessionScreen(
     var sticky by remember { mutableStateOf(KeyModifiers()) }
     val inPip = SessionWindowState.inPip
     var adaptMacDisplay by rememberSaveable { mutableStateOf(false) }
+    var viewportSize by remember { mutableStateOf(IntSize.Zero) }
     val configuration = LocalConfiguration.current
     val density = LocalDensity.current.density
-    val targetWidth = (configuration.screenWidthDp * density).toInt()
-    val targetHeight = (configuration.screenHeightDp * density).toInt()
+    val targetWidth = if (session.profile.appleVirtualDisplay) viewportSize.width
+        else (configuration.screenWidthDp * density).toInt()
+    val targetHeight = if (session.profile.appleVirtualDisplay) viewportSize.height
+        else (configuration.screenHeightDp * density).toInt()
 
     LaunchedEffect(adaptMacDisplay, session.phase, session.viewOnly, inPip, targetWidth, targetHeight) {
-        if (!adaptMacDisplay || session.phase != SessionPhase.CONNECTED || session.viewOnly ||
+        if ((!adaptMacDisplay && !session.profile.appleVirtualDisplay) || session.phase != SessionPhase.CONNECTED || session.viewOnly ||
             inPip || targetWidth <= 0 || targetHeight <= 0
         ) return@LaunchedEffect
         delay(350)
@@ -243,6 +246,7 @@ fun SessionScreen(
     Box(
         Modifier
             .fillMaxSize()
+            .onSizeChanged { viewportSize = it }
             .background(Color(0xFF05070B))
             .focusRequester(focusRequester)
             .onPreviewKeyEvent { event -> session.handleHardwareKey(event.nativeKeyEvent) }
@@ -913,7 +917,7 @@ private fun TopBar(
                         onFitScreen()
                     },
                 )
-                if (session.profile.sshEnabled && !session.viewOnly) {
+                if (session.profile.sshEnabled && !session.viewOnly && !session.profile.appleVirtualDisplay) {
                     DropdownMenuItem(
                         text = { Text("Mac 分辨率跟随手机") },
                         trailingIcon = {
