@@ -74,7 +74,7 @@ class SshTransport(
             throw IOException("请填写 SSH 用户名")
         }
         val port = profile.sshPort
-        val client = SSHClient()
+        val client = createSshClient()
         client.connectTimeout = CONNECT_TIMEOUT_MS
         client.addHostKeyVerifier(tofuVerifier(host, port))
         client.connect(host, port)
