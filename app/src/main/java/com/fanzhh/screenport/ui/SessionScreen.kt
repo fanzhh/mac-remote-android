@@ -277,6 +277,7 @@ fun SessionScreen(
                     transform.pan = Offset.Zero
                 },
                 adaptMacDisplay = adaptMacDisplay,
+                viewportSize = viewportSize,
                 onToggleMacDisplay = { adaptMacDisplay = !adaptMacDisplay },
                 onZoomIn = {
                     transform.zoom = (transform.zoom * 1.35f).coerceIn(1f, 6f)
@@ -776,6 +777,7 @@ private fun TopBar(
     onDisconnect: () -> Unit,
     onFitScreen: () -> Unit,
     adaptMacDisplay: Boolean,
+    viewportSize: IntSize,
     onToggleMacDisplay: () -> Unit,
     onZoomIn: () -> Unit,
     onZoomOut: () -> Unit,
@@ -917,7 +919,17 @@ private fun TopBar(
                         onFitScreen()
                     },
                 )
-                if (session.profile.sshEnabled && !session.viewOnly && !session.profile.appleVirtualDisplay) {
+                if (session.profile.appleVirtualDisplay) {
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                "虚拟显示器：${session.remoteWidth}×${session.remoteHeight}\n" +
+                                    "手机窗口：${viewportSize.width}×${viewportSize.height}",
+                            )
+                        },
+                        onClick = { onMenuExpandedChange(false) },
+                    )
+                } else if (session.profile.sshEnabled && !session.viewOnly) {
                     DropdownMenuItem(
                         text = { Text("Mac 分辨率跟随手机") },
                         trailingIcon = {

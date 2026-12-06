@@ -287,7 +287,16 @@ class SessionViewModel(
                     )
                     rfb = newClient
                     try {
-                        if (profile.appleVirtualDisplay && profile.sshEnabled) newSocket.soTimeout = 20_000
+                        if (profile.appleVirtualDisplay && profile.sshEnabled) {
+                            newSocket.soTimeout = 20_000
+                            val resources = appContext.resources
+                            val display = resources.configuration
+                            val density = resources.displayMetrics.density
+                            newClient.requestVirtualDisplaySize(
+                                (display.screenWidthDp * density).toInt(),
+                                (display.screenHeightDp * density).toInt(),
+                            )
+                        }
                         newClient.connect()
                         newSocket.soTimeout = 0
                     } catch (failure: EOFException) {

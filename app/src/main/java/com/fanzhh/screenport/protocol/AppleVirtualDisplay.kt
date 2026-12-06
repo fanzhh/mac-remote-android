@@ -11,6 +11,7 @@ internal fun DataOutputStream.writeAppleDisplayConfiguration(
     width: Int,
     height: Int,
     dynamic: Boolean,
+    minimumMaximumHeight: Int = 2160,
 ) {
     val modes = listOf(
         intArrayOf(width, height, if (dynamic) width else width / 2, if (dynamic) height else height / 2),
@@ -21,7 +22,7 @@ internal fun DataOutputStream.writeAppleDisplayConfiguration(
     )
     val descriptorLength = 156 + modes.size * 28
     val maximumWidth = maxOf(3840, width)
-    val maximumHeight = maxOf(2160, height)
+    val maximumHeight = maxOf(minimumMaximumHeight, height, 2160)
     writeByte(APPLE_DISPLAY_CONFIGURATION)
     writeByte(0)
     writeShort(8 + descriptorLength)

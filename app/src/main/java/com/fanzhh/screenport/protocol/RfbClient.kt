@@ -100,12 +100,27 @@ class RfbClient(
 
         readServerInit()
         if (options.appleVirtualDisplay) {
-            writeMessage { writeAppleDisplayConfiguration(3840, 2160, dynamic = false) }
+            writeMessage {
+                writeAppleDisplayConfiguration(
+                    3840, 2160, dynamic = false,
+                    minimumMaximumHeight = requestedDisplaySize?.second ?: 2160,
+                )
+            }
         }
         sendSetPixelFormat()
         sendSetEncodings()
         if (options.appleVirtualDisplay) {
-            while (!closed && !virtualLayoutReceived) readServerMessage()
+            try {
+                while (!closed && (!virtualLayoutReceived || displayResizeInProgress)) readServerMessage()
+            } catch (failure: java.net.SocketTimeoutException) {
+                val message = if (virtualLayoutReceived) {
+                    val target = lastRequestedDisplaySize
+                    "Mac 已创建虚拟显示器，但未确认尺寸 ${target?.first}×${target?.second}（当前 ${width}×${height}）"
+                } else {
+                    "Mac 未确认创建虚拟显示器"
+                }
+                throw RfbException(message, failure)
+            }
         } else {
             sendUpdateRequest(incremental = false)
         }
@@ -465,10 +480,14 @@ class RfbClient(
                 if (size != null) {
                     virtualLayoutReceived = true
                     displayResizeInProgress = false
+                    fullFramePending = false
                     if (size != (width to height)) applyResize(size.first, size.second)
                     dirty = DirtyRect(0, 0, width, height)
-                    writeMessage { writeAppleUpdateArming(width, height) }
-                    requestFullFrame()
+                    sendPendingDisplaySize()
+                    if (!displayResizeInProgress) {
+                        writeMessage { writeAppleUpdateArming(width, height) }
+                        requestFullFrame()
+                    }
                 } else if (virtualLayoutReceived && dirty != null) {
                     fullFramePending = false
                     sendPendingDisplaySize()
