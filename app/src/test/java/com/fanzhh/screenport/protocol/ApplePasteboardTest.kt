@@ -16,8 +16,8 @@ class ApplePasteboardTest {
         val archiveSize = packet.readInt()
         val compressedSize = packet.readInt()
         assertEquals(packet.available(), compressedSize)
-        val archive = ByteArray(archiveSize)
-        DataInputStream(InflaterInputStream(packet)).use { it.readFully(archive) }
+        val archive = InflaterInputStream(packet).use { it.readBytes() }
+        assertEquals(archiveSize, archive.size)
         DataInputStream(ByteArrayInputStream(archive)).use { data ->
             assertEquals(1, data.readInt())
             val flavor = ByteArray(data.readInt()).also(data::readFully)

@@ -1,6 +1,7 @@
 package com.fanzhh.screenport.net
 
 import android.util.Base64
+import android.util.Log
 import com.fanzhh.screenport.data.HostProfile
 import com.fanzhh.screenport.data.ProfileStore
 import com.fanzhh.screenport.data.SshAuth
@@ -8,7 +9,10 @@ import net.schmizz.sshj.SSHClient
 import net.schmizz.sshj.connection.channel.direct.LocalPortForwarder
 import net.schmizz.sshj.connection.channel.direct.Parameters
 import net.schmizz.sshj.connection.channel.direct.Session
+import net.schmizz.sshj.common.DisconnectReason
+import net.schmizz.sshj.transport.TransportException
 import net.schmizz.sshj.transport.verification.HostKeyVerifier
+import net.schmizz.sshj.userauth.UserAuthException
 import java.io.Closeable
 import java.io.File
 import java.io.IOException
@@ -16,6 +20,8 @@ import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
 import java.security.MessageDigest
 import java.security.PublicKey
 import java.util.concurrent.TimeUnit
@@ -25,23 +31,22 @@ interface RfbTransport : Closeable {
     fun open(): Socket
 }
 
+class SshConnectionException(message: String, cause: Throwable? = null) : IOException(message, cause)
+
 class DirectTransport(
     private val host: String,
     private val port: Int,
 ) : RfbTransport {
-    private var socket: Socket? = null
+    private val socket = Socket()
 
     override fun open(): Socket {
-        val s = Socket()
-        s.tcpNoDelay = true
-        s.connect(InetSocketAddress(host, port), CONNECT_TIMEOUT_MS)
-        socket = s
-        return s
+        socket.tcpNoDelay = true
+        socket.connect(InetSocketAddress(host, port), CONNECT_TIMEOUT_MS)
+        return socket
     }
 
     override fun close() {
-        runCatching { socket?.close() }
-        socket = null
+        socket.close()
     }
 
     companion object {
@@ -61,6 +66,7 @@ class SshTransport(
 ) : RfbTransport {
     @Volatile private var ssh: SSHClient? = null
     private val displaySessionLock = Any()
+    private var closed = false
     private var displaySession: MacDisplaySession? = null
     private var forwarder: LocalPortForwarder? = null
     private var serverSocket: ServerSocket? = null
@@ -68,25 +74,95 @@ class SshTransport(
 
     override fun open(): Socket {
         val host = profile.effectiveSshHost.ifBlank {
-            throw IOException("请填写 SSH 主机")
+            throw SshConnectionException("请填写 SSH 主机")
         }
         val user = profile.sshUser.ifBlank {
-            throw IOException("请填写 SSH 用户名")
+            throw SshConnectionException("请填写 SSH 用户名")
         }
         val port = profile.sshPort
         val client = createSshClient()
         client.connectTimeout = CONNECT_TIMEOUT_MS
+        client.timeout = CONNECT_TIMEOUT_MS
+        client.transport.timeoutMs = CONNECT_TIMEOUT_MS
         client.addHostKeyVerifier(tofuVerifier(host, port))
-        client.connect(host, port)
-        ssh = client
+        synchronized(displaySessionLock) {
+            ensureOpen()
+            ssh = client
+        }
+        try {
+            client.connect(host, port)
+        } catch (failure: Exception) {
+            Log.w("ScreenPort", "SSH connection setup failed", failure)
+            runCatching { client.socket?.close() }
+            runCatching { client.disconnect() }
+            val message = when (failure) {
+                is UnknownHostException -> "找不到 SSH 主机 ${profile.sshEndpoint}，请检查地址。"
+                is SocketTimeoutException -> "SSH 连接超时，请确认 ${profile.sshEndpoint} 可达，且 Mac 已开启远程登录。"
+                is TransportException -> when (failure.disconnectReason) {
+                    DisconnectReason.HOST_KEY_NOT_VERIFIABLE ->
+                        "SSH 主机密钥验证失败。请核对主机地址和密钥；确认 Mac 已更换密钥后，可删除这台电脑的配置再重新添加。"
+                    else -> "SSH 协商失败，请检查 ${profile.sshEndpoint} 的远程登录服务。"
+                }
+                else -> "无法连接 SSH ${profile.sshEndpoint}，请检查网络、端口和 Mac 的远程登录。"
+            }
+            throw SshConnectionException(message, failure)
+        }
+        try {
+            authenticate(client, user)
+        } catch (failure: UserAuthException) {
+            val credential = if (profile.sshAuth == SshAuth.PASSWORD) "密码" else "私钥及口令"
+            throw SshConnectionException("SSH 认证被拒绝。请检查用户名、$credential 和 Mac 的远程登录用户权限。", failure)
+        } catch (failure: TransportException) {
+            throw SshConnectionException("SSH 在认证阶段断开。请确认 Mac 在线且远程登录可用。", failure)
+        } catch (failure: SshConnectionException) {
+            throw failure
+        } catch (failure: IOException) {
+            throw SshConnectionException("SSH 无法读取认证凭据，请检查私钥格式或重新导入私钥。", failure)
+        }
+        client.socket.soTimeout = 0
 
+        val loopback = InetAddress.getByName("127.0.0.1")
+        synchronized(displaySessionLock) {
+            ensureOpen()
+            client.connection.keepAlive.apply {
+                keepAliveInterval = 20
+                start()
+            }
+            val localServer = ServerSocket(0, 1, loopback)
+            serverSocket = localServer
+            val parameters = screenSharingForwardParameters(loopback, localServer.localPort, profile.port)
+            val localForwarder = client.newLocalPortForwarder(parameters, localServer)
+            forwarder = localForwarder
+            val socket = Socket()
+            targetSocket = socket
+            Thread({
+                try {
+                    localForwarder.listen()
+                } catch (_: IOException) {
+                    runCatching { socket.close() }
+                }
+            }, "screenport-ssh-forward").apply {
+                isDaemon = true
+                start()
+            }
+            socket.tcpNoDelay = true
+            socket.connect(InetSocketAddress(loopback, localServer.localPort), CONNECT_TIMEOUT_MS)
+            return socket
+        }
+    }
+
+    private fun ensureOpen() {
+        if (closed) throw IOException("SSH 已断开")
+    }
+
+    private fun authenticate(client: SSHClient, user: String) {
         when (profile.sshAuth) {
             SshAuth.PASSWORD -> {
-                if (profile.sshPassword.isEmpty()) throw IOException("请填写 SSH 密码")
+                if (profile.sshPassword.isEmpty()) throw SshConnectionException("请填写 SSH 密码")
                 client.authPassword(user, profile.sshPassword)
             }
             SshAuth.PRIVATE_KEY -> {
-                if (profile.sshKey.isBlank()) throw IOException("请粘贴或导入 SSH 私钥")
+                if (profile.sshKey.isBlank()) throw SshConnectionException("请粘贴或导入 SSH 私钥")
                 val keyFile = File.createTempFile("screenport_key_", ".pem", cacheDir)
                 try {
                     keyFile.writeText(profile.sshKey)
@@ -101,28 +177,16 @@ class SshTransport(
                 }
             }
         }
+    }
 
-        val loopback = InetAddress.getLoopbackAddress()
-        val localServer = ServerSocket(0, 50, loopback)
-        serverSocket = localServer
-        val parameters = screenSharingForwardParameters(loopback, localServer.localPort, profile.port)
-        val localForwarder = client.newLocalPortForwarder(parameters, localServer)
-        forwarder = localForwarder
-        Thread({
-            runCatching { localForwarder.listen() }
-        }, "screenport-ssh-forward").apply {
-            isDaemon = true
-            start()
+    internal fun copyTextToMac(text: String) {
+        val client = ssh ?: throw IOException("SSH 已断开")
+        client.startSession().use { session ->
+            val command = session.exec("LC_ALL=en_US.UTF-8 /usr/bin/pbcopy")
+            command.outputStream.use { it.write(text.toByteArray(Charsets.UTF_8)) }
+            command.join(8, TimeUnit.SECONDS)
+            if (command.exitStatus != 0) throw IOException("Mac 剪贴板写入失败")
         }
-
-        val socket = Socket()
-        socket.tcpNoDelay = true
-        socket.connect(
-            InetSocketAddress(loopback, localServer.localPort),
-            CONNECT_TIMEOUT_MS,
-        )
-        targetSocket = socket
-        return socket
     }
 
     internal fun adaptMacDisplay(width: Int, height: Int) {
@@ -213,24 +277,23 @@ class SshTransport(
 
     override fun close() {
         val (client, activeDisplay) = synchronized(displaySessionLock) {
+            if (closed) return
+            closed = true
+            runCatching { targetSocket?.close() }
+            runCatching { serverSocket?.close() }
+            runCatching { forwarder?.close() }
+            targetSocket = null
+            forwarder = null
+            serverSocket = null
             (ssh to displaySession).also {
                 ssh = null
                 displaySession = null
             }
         }
-        runCatching { targetSocket?.close() }
-        runCatching { forwarder?.close() }
-        runCatching { serverSocket?.close() }
-        targetSocket = null
-        forwarder = null
-        serverSocket = null
-        if (activeDisplay == null) {
-            runCatching { client?.disconnect() }
-        } else {
-            Thread({
-                runCatching { activeDisplay.finish() }
-                runCatching { client?.disconnect() }
-            }, "screenport-display-restore").start()
+        if (client != null) {
+            if (activeDisplay == null) runCatching { client.socket?.close() }
+            else runCatching { activeDisplay.finish() }
+            runCatching { client.disconnect() }
         }
     }
 

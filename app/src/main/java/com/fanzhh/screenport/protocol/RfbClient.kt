@@ -43,6 +43,7 @@ class RfbClient(
     private var virtualLayoutReceived = false
     private var displayResizeInProgress = false
     private var fullFramePending = false
+    private var ardKeyboardCipher: Cipher? = null
     private var requestedDisplaySize: Pair<Int, Int>? = null
     private var lastRequestedDisplaySize: Pair<Int, Int>? = null
 
@@ -69,6 +70,9 @@ class RfbClient(
     var lastAuthMethod: String = ""
         private set
 
+    var isAppleServer: Boolean = false
+        private set
+
     private var pixels = IntArray(0)
 
     private var inflater: Inflater? = null
@@ -82,6 +86,7 @@ class RfbClient(
 
     fun connect() {
         val serverMinor = readServerVersion()
+        isAppleServer = serverMinor == 889
         if (options.appleVirtualDisplay && serverMinor != 889) {
             throw RfbException("Mac 未提供 Apple RFB 003.889，无法使用实验虚拟显示器")
         }
@@ -109,6 +114,7 @@ class RfbClient(
         }
         sendSetPixelFormat()
         sendSetEncodings()
+        if (!options.viewOnly) setViewOnly(false)
         if (options.appleVirtualDisplay) {
             try {
                 while (!closed && (!virtualLayoutReceived || displayResizeInProgress)) readServerMessage()
@@ -306,6 +312,7 @@ class RfbClient(
         val cipher = Cipher.getInstance("AES/ECB/NoPadding")
         cipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(aesKey, "AES"))
         val encrypted = cipher.doFinal(plain)
+        if (options.appleVirtualDisplay) ardKeyboardCipher = cipher
 
         output.write(encrypted)
         output.write(toFixedLength(publicKey, keyLength))
@@ -689,10 +696,33 @@ class RfbClient(
 
     fun sendKeyEvent(keysym: Int, down: Boolean) {
         writeMessage {
-            writeByte(4)
-            writeByte(if (down) 1 else 0)
+            val key = if (options.appleVirtualDisplay && keysym in 0xffe9..0xffea) keysym - 2 else keysym
+            val cipher = ardKeyboardCipher
+            if (cipher == null) {
+                writeByte(4)
+                writeByte(if (down) 1 else 0)
+                writeShort(0)
+                writeInt(key)
+            } else {
+                val timestamp = (System.nanoTime() / 1000).toInt().takeUnless { it == 0 } ?: 1
+                val event = ByteBuffer.allocate(16)
+                    .put(0xff.toByte())
+                    .put(if (down) 1 else 0)
+                    .putInt(key)
+                    .putInt(timestamp)
+                writeByte(0x10)
+                writeByte(0)
+                write(cipher.doFinal(event.array()))
+            }
+        }
+    }
+
+    fun setViewOnly(viewOnly: Boolean) {
+        if (!isAppleServer) return
+        writeMessage {
+            writeByte(0x0a)
             writeShort(0)
-            writeInt(if (options.appleVirtualDisplay && keysym in 0xffe9..0xffea) keysym - 2 else keysym)
+            writeByte(if (viewOnly) 0 else 1)
         }
     }
 
@@ -715,14 +745,10 @@ class RfbClient(
     }
 
     private inline fun writeMessage(block: DataOutputStream.() -> Unit) {
-        if (closed) return
         synchronized(writeLock) {
-            try {
-                output.block()
-                output.flush()
-            } catch (_: Exception) {
-                // The read loop reports the failure; writes are best effort.
-            }
+            if (closed) return
+            output.block()
+            output.flush()
         }
     }
 

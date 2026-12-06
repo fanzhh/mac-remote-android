@@ -21,6 +21,7 @@ data class RfbOptions(
     val shared: Boolean = true,
     val maxPixels: Int = 16_000_000,
     val appleVirtualDisplay: Boolean = false,
+    val viewOnly: Boolean = false,
 )
 
 data class DirtyRect(val x: Int, val y: Int, val width: Int, val height: Int) {

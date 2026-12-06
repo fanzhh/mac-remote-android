@@ -22,11 +22,10 @@ internal fun applePasteboardMessage(text: String): ByteArray {
     }
 
     val compressed = ByteArrayOutputStream()
-    val zlib = DeflaterOutputStream(compressed, true).use { encoder ->
+    DeflaterOutputStream(compressed).use { encoder ->
         archive.writeTo(encoder)
-        encoder.flush()
-        compressed.toByteArray()
     }
+    val zlib = compressed.toByteArray()
     val packet = ByteArrayOutputStream(16 + zlib.size)
     DataOutputStream(packet).use { data ->
         data.writeInt(0x1f000000)

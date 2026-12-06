@@ -19,6 +19,7 @@ import com.fanzhh.screenport.data.HostProfile
 import com.fanzhh.screenport.data.ProfileStore
 import com.fanzhh.screenport.net.createTransport
 import com.fanzhh.screenport.net.RfbTransport
+import com.fanzhh.screenport.net.SshConnectionException
 import com.fanzhh.screenport.net.SshTransport
 import com.fanzhh.screenport.protocol.AuthMode
 import com.fanzhh.screenport.protocol.CountingInputStream
@@ -44,11 +45,11 @@ import java.io.IOException
 import java.io.EOFException
 import java.net.ConnectException
 import java.net.NoRouteToHostException
-import java.net.Socket
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -77,10 +78,9 @@ class SessionViewModel(
     private var job: Job? = null
 
     @Volatile private var transport: RfbTransport? = null
-    @Volatile private var socket: Socket? = null
     @Volatile private var rfb: RfbClient? = null
     @Volatile private var counting: CountingInputStream? = null
-    @Volatile private var closedByUser = false
+    @Volatile private var connectionId = 0
     private val frameDispatchPending = AtomicBoolean(false)
 
     private val displayResizeMutex = Mutex()
@@ -159,9 +159,12 @@ class SessionViewModel(
     val bitmapLock = Any()
 
     private var captureScratch = IntArray(0)
-    private val keyStateLock = Any()
+    private val connectionLock = Any()
     private val pressedKeys = HashMap<Int, List<Int>>()
     private val modifierKeyCounts = HashMap<Int, Int>()
+    private val motionLock = Any()
+    private data class PointerMotion(val client: RfbClient, val mask: Int, var x: Int, var y: Int)
+    private var pendingMotion: PointerMotion? = null
 
     // --- Clipboard ---------------------------------------------------------------
 
@@ -197,9 +200,9 @@ class SessionViewModel(
 
     // --- Callbacks from the RFB read loop ---------------------------------------
 
-    private val callbacks = object : RfbCallbacks {
+    private fun callbacks(connection: Int) = object : RfbCallbacks {
         override fun onConnected(desktopName: String, width: Int, height: Int) {
-            mainHandler.post {
+            postForConnection(connection) {
                 this@SessionViewModel.desktopName =
                     desktopName.ifBlank { profile.displayName }
                 remoteWidth = width
@@ -214,18 +217,18 @@ class SessionViewModel(
         }
 
         override fun onAuthenticated(method: String) {
-            mainHandler.post {
+            postForConnection(connection) {
                 authMethod = method
                 stage = "认证成功，正在加载画面…"
             }
         }
 
         override fun onFrame(dirty: DirtyRect?) {
-            copyFrame(dirty)
+            copyFrame(connection, dirty)
         }
 
         override fun onResize(width: Int, height: Int) {
-            mainHandler.post {
+            postForConnection(connection) {
                 remoteWidth = width
                 remoteHeight = height
                 cursorX = cursorX.coerceIn(0f, (width - 1).coerceAtLeast(1).toFloat())
@@ -235,7 +238,7 @@ class SessionViewModel(
         }
 
         override fun onClipboard(text: String) {
-            mainHandler.post { handleRemoteClipboard(text) }
+            postForConnection(connection) { handleRemoteClipboard(text) }
         }
 
         override fun onBell() {
@@ -254,7 +257,9 @@ class SessionViewModel(
     fun connect() {
         if (job?.isActive == true) return
         teardown()
-        closedByUser = false
+        val connection = connectionId
+        val newTransport = createTransport(profile, store, appContext.cacheDir)
+        transport = newTransport
         phase = SessionPhase.CONNECTING
         stage = if (profile.sshEnabled) "正在通过 SSH 建立隧道…" else "正在连接 ${profile.endpoint}…"
         error = null
@@ -264,15 +269,12 @@ class SessionViewModel(
 
         job = scope.launch {
             try {
-                val client = withContext(Dispatchers.IO) {
-                    val newTransport = createTransport(profile, store, appContext.cacheDir)
-                    transport = newTransport
+                withContext(Dispatchers.IO) {
                     val newSocket = newTransport.open()
-                    socket = newSocket
-                    runCatching { newSocket.tcpNoDelay = true }
+                    if (connection != connectionId) throw CancellationException()
+                    newSocket.soTimeout = 20_000
                     val counter = CountingInputStream(newSocket.getInputStream())
-                    counting = counter
-                    stageOnMain("正在协商 RFB 协议…")
+                    postForConnection(connection) { stage = "正在协商屏幕共享协议…" }
                     val newClient = RfbClient(
                         rawInput = counter,
                         rawOutput = newSocket.getOutputStream(),
@@ -282,13 +284,19 @@ class SessionViewModel(
                             authMode = profile.authMode,
                             allowNone = profile.authMode == AuthMode.NONE,
                         ),
-                        callbacks = callbacks,
-                        options = RfbOptions(appleVirtualDisplay = profile.appleVirtualDisplay && profile.sshEnabled),
+                        callbacks = callbacks(connection),
+                        options = RfbOptions(
+                            appleVirtualDisplay = profile.appleVirtualDisplay && profile.sshEnabled,
+                            viewOnly = viewOnly,
+                        ),
                     )
-                    rfb = newClient
                     try {
+                        synchronized(connectionLock) {
+                            if (connection != connectionId) throw CancellationException()
+                            counting = counter
+                            rfb = newClient
+                        }
                         if (profile.appleVirtualDisplay && profile.sshEnabled) {
-                            newSocket.soTimeout = 20_000
                             val resources = appContext.resources
                             val display = resources.configuration
                             val density = resources.displayMetrics.density
@@ -297,27 +305,27 @@ class SessionViewModel(
                                 (display.screenHeightDp * density).toInt(),
                             )
                         }
-                        newClient.connect()
+                        try {
+                            newClient.connect()
+                        } catch (failure: EOFException) {
+                            throw RfbException("屏幕共享在握手时提前关闭。请检查 Mac 的屏幕共享和端口 ${profile.port}。", failure)
+                        } catch (failure: SocketTimeoutException) {
+                            throw RfbException("屏幕共享握手超时。请检查 Mac 的屏幕共享和端口 ${profile.port}。", failure)
+                        }
                         newSocket.soTimeout = 0
-                    } catch (failure: EOFException) {
-                        if (!profile.sshEnabled) throw failure
-                        throw RfbException(
-                            "SSH 已登录，但 Mac 的屏幕共享连接提前关闭。请检查屏幕共享是否已开启、端口 ${profile.port} 是否正确，以及 SSH 服务是否允许端口转发。",
-                        )
+                        newClient.loop()
+                    } finally {
+                        runCatching { newSocket.close() }
+                        runCatching { newClient.close() }
                     }
-                    stageOnMain("等待首帧画面…")
-                    newClient
                 }
-                withContext(Dispatchers.IO) {
-                    client.loop()
-                }
-                if (!closedByUser) {
-                    fail("服务器关闭了连接。请确认 Mac 未进入睡眠，然后重试。")
-                }
+                fail(connection, "服务器关闭了屏幕共享连接，请重试。")
             } catch (cancelled: CancellationException) {
                 throw cancelled
-            } catch (t: Throwable) {
-                if (!closedByUser) fail(humanize(t))
+            } catch (failure: Exception) {
+                fail(connection, humanize(failure))
+            } finally {
+                closeTransport(newTransport)
             }
         }
     }
@@ -327,7 +335,6 @@ class SessionViewModel(
     }
 
     fun disconnect() {
-        closedByUser = true
         job?.cancel()
         job = null
         teardown()
@@ -337,7 +344,6 @@ class SessionViewModel(
     }
 
     fun close() {
-        closedByUser = true
         job?.cancel()
         job = null
         teardown()
@@ -352,53 +358,58 @@ class SessionViewModel(
     }
 
     private fun teardown() {
+        synchronized(connectionLock) {
+            connectionId++
+            rfb = null
+            counting = null
+        }
         stopStats()
-        val client = rfb
-        rfb = null
-        runCatching { client?.close() }
-        runCatching { socket?.close() }
-        runCatching { transport?.close() }
-        socket = null
+        transport?.let(::closeTransport)
         transport = null
-        counting = null
+        scrollAccumulator = 0f
+        synchronized(motionLock) { pendingMotion = null }
         synchronized(bitmapLock) {
             bitmap = null
+            captureScratch = IntArray(0)
         }
         frameDispatchPending.set(false)
-        synchronized(keyStateLock) {
-            pressedKeys.clear()
-            modifierKeyCounts.clear()
+        if (!inputExecutor.isShutdown) {
+            inputExecutor.execute {
+                pressedKeys.clear()
+                modifierKeyCounts.clear()
+            }
         }
         remoteWidth = 0
         remoteHeight = 0
     }
 
-    private fun fail(message: String) {
-        if (closedByUser) return
-        mainHandler.post {
-            if (phase == SessionPhase.CLOSED) return@post
+    private fun closeTransport(active: RfbTransport) {
+        Dispatchers.IO.dispatch(EmptyCoroutineContext) { runCatching { active.close() } }
+    }
+
+    private fun fail(connection: Int, message: String) {
+        postForConnection(connection) {
+            job?.cancel()
+            job = null
+            teardown()
             phase = SessionPhase.ERROR
             error = message
             stage = ""
-            stopStats()
-            val client = rfb
-            rfb = null
-            runCatching { client?.close() }
-            runCatching { socket?.close() }
-            runCatching { transport?.close() }
-            socket = null
-            transport = null
         }
     }
 
-    private fun stageOnMain(text: String) {
-        mainHandler.post { if (phase != SessionPhase.CLOSED) stage = text }
+    private inline fun postForConnection(connection: Int, crossinline action: () -> Unit) {
+        mainHandler.post {
+            if (connection == connectionId && phase != SessionPhase.CLOSED) action()
+        }
     }
 
     private fun humanize(t: Throwable): String {
         val message = t.message.orEmpty().trim()
         return when (t) {
             is RfbException -> message.ifBlank { "远程桌面协议错误" }
+            is SshConnectionException -> message
+            is EOFException -> "屏幕共享连接已断开。请确认 Mac 在线，然后重试。"
             is SocketTimeoutException ->
                 "连接超时。请确认 Mac 已开机、与手机处于同一网络，并已打开屏幕共享。"
             is ConnectException ->
@@ -407,25 +418,15 @@ class SessionViewModel(
                 "找不到主机 ${profile.host}。请检查地址拼写，或在路由器上确认 Mac 的 IP。"
             is NoRouteToHostException ->
                 "网络不可达。请确认手机与 Mac 连接的是同一个 Wi-Fi。"
-            else -> {
-                val lower = message.lowercase()
-                when {
-                    lower.contains("host key") || lower.contains("fingerprint") ->
-                        "SSH 主机密钥与上次记录不一致，连接已中止。若你重装过 Mac 或更换了 SSH 服务，请在列表中删除该电脑后重新添加，以重新信任新的主机密钥。"
-                    lower.contains("password") && lower.contains("fail") ->
-                        "SSH 密码错误，请重新输入。"
-                    t is IOException && profile.sshEnabled ->
-                        "SSH 隧道失败：${message.ifBlank { "无法建立连接" }}"
-                    message.isBlank() -> "连接失败（${t.javaClass.simpleName}）"
-                    else -> "连接失败：$message"
-                }
-            }
+            is IOException -> "远程连接已中断。请确认网络及 Mac 在线，然后重试。"
+            else -> if (message.isBlank()) "连接失败（${t.javaClass.simpleName}）" else "连接失败：$message"
         }
     }
 
     // --- Framebuffer -------------------------------------------------------------
 
-    private fun copyFrame(dirty: DirtyRect?) {
+    private fun copyFrame(connection: Int, dirty: DirtyRect?) {
+        if (connection != connectionId) return
         val client = rfb ?: return
         val width = client.width
         val height = client.height
@@ -436,41 +437,26 @@ class SessionViewModel(
             rect = DirtyRect(0, 0, width, height)
         }
 
-        val target = synchronized(bitmapLock) {
+        val count = rect.width * rect.height
+        val scratch = synchronized(bitmapLock) {
+            if (connection != connectionId) return
+            if (captureScratch.size < count) captureScratch = IntArray(count)
+            captureScratch
+        }
+        client.readRegion(rect.x, rect.y, rect.width, rect.height, scratch)
+        synchronized(bitmapLock) {
+            if (connection != connectionId) return
             var current = bitmap
             if (current == null || current.width != width || current.height != height) {
                 current = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
                 bitmap = current
             }
-            current
-        }
-
-        val count = rect.width * rect.height
-        if (captureScratch.size < count) captureScratch = IntArray(count)
-        try {
-            client.readRegion(rect.x, rect.y, rect.width, rect.height, captureScratch)
-        } catch (_: Exception) {
-            return
-        }
-        synchronized(bitmapLock) {
-            if (bitmap !== target) return
-            runCatching {
-                target.setPixels(
-                    captureScratch,
-                    0,
-                    rect.width,
-                    rect.x,
-                    rect.y,
-                    rect.width,
-                    rect.height,
-                )
-            }
-        }
-
-        if (frameDispatchPending.compareAndSet(false, true)) {
-            mainHandler.post {
-                frameDispatchPending.set(false)
-                frameTick++
+            current.setPixels(scratch, 0, rect.width, rect.x, rect.y, rect.width, rect.height)
+            if (frameDispatchPending.compareAndSet(false, true)) {
+                postForConnection(connection) {
+                    frameDispatchPending.set(false)
+                    frameTick++
+                }
             }
         }
     }
@@ -504,6 +490,8 @@ class SessionViewModel(
 
     fun toggleViewOnly() {
         viewOnly = !viewOnly
+        val observe = viewOnly
+        submitInput(allowViewOnly = true) { it.setViewOnly(observe) }
     }
 
     fun setPictureInPictureEnabled(enabled: Boolean) {
@@ -521,7 +509,7 @@ class SessionViewModel(
             ?: return
         if (text.isBlank() || text == lastRemoteClipboard) return
         if (text.length > 256 * 1024) return
-        rfb?.sendClientCutText(text)
+        submitInput { it.sendClientCutText(text) }
     }
 
     private fun handleRemoteClipboard(text: String) {
@@ -541,11 +529,46 @@ class SessionViewModel(
 
     // --- Input -------------------------------------------------------------------
 
-    private inline fun submitInput(crossinline block: (RfbClient) -> Unit) {
+    private fun submitInput(allowViewOnly: Boolean = false, block: (RfbClient) -> Unit): Boolean {
+        val client = rfb ?: return false
+        if (phase != SessionPhase.CONNECTED || (viewOnly && !allowViewOnly) || inputExecutor.isShutdown) return false
+        synchronized(motionLock) { pendingMotion = null }
+        enqueueInput(client, block)
+        return true
+    }
+
+    private fun enqueueInput(client: RfbClient, block: (RfbClient) -> Unit) {
+        val connection = connectionId
+        inputExecutor.execute {
+            if (connection != connectionId || rfb !== client) return@execute
+            try {
+                block(client)
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+            } catch (failure: IOException) {
+                fail(connection, humanize(failure))
+            }
+        }
+    }
+
+    private fun submitMotion(x: Int, y: Int, mask: Int) {
         val client = rfb ?: return
-        if (phase != SessionPhase.CONNECTED) return
-        runCatching {
-            inputExecutor.execute { runCatching { block(client) } }
+        if (phase != SessionPhase.CONNECTED || viewOnly || inputExecutor.isShutdown) return
+        val motion = synchronized(motionLock) {
+            val current = pendingMotion
+            if (current != null && current.client === client && current.mask == mask) {
+                current.x = x
+                current.y = y
+                return
+            }
+            PointerMotion(client, mask, x, y).also { pendingMotion = it }
+        }
+        enqueueInput(client) {
+            val (px, py) = synchronized(motionLock) {
+                if (pendingMotion === motion) pendingMotion = null
+                motion.x to motion.y
+            }
+            it.sendPointerEvent(px, py, mask)
         }
     }
 
@@ -574,7 +597,7 @@ class SessionViewModel(
         if (viewOnly) return
         val x = cursorX.roundToInt()
         val y = cursorY.roundToInt()
-        submitInput { it.sendPointerEvent(x, y, buttonMask) }
+        submitMotion(x, y, buttonMask)
     }
 
     fun click(button: Int = 1) {
@@ -595,6 +618,7 @@ class SessionViewModel(
         val px = cursorX.roundToInt()
         val py = cursorY.roundToInt()
         submitInput { client ->
+            client.sendPointerEvent(px, py, 0)
             client.sendPointerEvent(px, py, button)
             Thread.sleep(24)
             client.sendPointerEvent(px, py, 0)
@@ -607,7 +631,10 @@ class SessionViewModel(
         cursorY = y.coerceIn(0f, (remoteHeight - 1).coerceAtLeast(1).toFloat())
         val px = cursorX.roundToInt()
         val py = cursorY.roundToInt()
-        submitInput { it.sendPointerEvent(px, py, buttonMask) }
+        submitInput {
+            it.sendPointerEvent(px, py, 0)
+            it.sendPointerEvent(px, py, buttonMask)
+        }
     }
 
     fun pointerMove(x: Float, y: Float, buttonMask: Int) {
@@ -616,14 +643,14 @@ class SessionViewModel(
         cursorY = y.coerceIn(0f, (remoteHeight - 1).coerceAtLeast(1).toFloat())
         val px = cursorX.roundToInt()
         val py = cursorY.roundToInt()
-        submitInput { it.sendPointerEvent(px, py, buttonMask) }
+        submitMotion(px, py, buttonMask)
     }
 
     fun pointerUp(x: Float, y: Float) {
-        if (phase != SessionPhase.CONNECTED || viewOnly) return
+        if (phase != SessionPhase.CONNECTED) return
         val px = x.coerceIn(0f, (remoteWidth - 1).coerceAtLeast(1).toFloat()).roundToInt()
         val py = y.coerceIn(0f, (remoteHeight - 1).coerceAtLeast(1).toFloat()).roundToInt()
-        submitInput { it.sendPointerEvent(px, py, 0) }
+        submitInput(allowViewOnly = true) { it.sendPointerEvent(px, py, 0) }
     }
 
     /** Two-finger scroll: positive delta scrolls up (wheel button 4). */
@@ -660,16 +687,16 @@ class SessionViewModel(
     }
 
     fun requestFullFrame() {
-        rfb?.requestFullFrame()
+        submitInput(allowViewOnly = true) { it.requestFullFrame() }
     }
 
     /** Type text one keysym at a time; used for hardware-keyboard-like input. */
-    fun typeText(text: String) {
-        if (phase != SessionPhase.CONNECTED || viewOnly || text.isEmpty()) return
+    fun typeText(text: String): Boolean {
+        if (text.isEmpty()) return false
         val trimmed = text.take(4000)
-        submitInput { client ->
+        return submitInput { client ->
             var index = 0
-            while (index < trimmed.length) {
+            while (index < trimmed.length && rfb === client) {
                 val codePoint = trimmed.codePointAt(index)
                 index += Character.charCount(codePoint)
                 val keysym = when (codePoint) {
@@ -679,7 +706,7 @@ class SessionViewModel(
                 }
                 client.sendKeyEvent(keysym, true)
                 client.sendKeyEvent(keysym, false)
-                Thread.sleep(12)
+                if (index < trimmed.length) Thread.sleep(8)
             }
         }
     }
@@ -689,12 +716,30 @@ class SessionViewModel(
      * route for Chinese/emoji input, where X11 keysyms are not understood by
      * macOS.
      */
-    fun pasteText(text: String) {
-        if (phase != SessionPhase.CONNECTED || viewOnly || text.isEmpty()) return
-        submitInput { client ->
-            client.sendClientCutText(text.take(256 * 1024))
-            Thread.sleep(260)
-            if (rfb === client && phase == SessionPhase.CONNECTED && !viewOnly) {
+    fun sendText(text: String, onFailure: (String) -> Unit): Boolean {
+        if (text.isEmpty()) return false
+        val client = rfb ?: return false
+        val ssh = transport as? SshTransport
+        if (client.isAppleServer && ssh == null) {
+            if (text.all { it in ' '..'~' || it == '\n' || it == '\t' || it == '\r' }) return typeText(text)
+            onFailure("向这台 Mac 发送中文或表情需要启用 SSH 隧道。")
+            return false
+        }
+        if (!client.isAppleServer && text.length <= 100 && text.all { it in ' '..'~' }) return typeText(text)
+        val connection = connectionId
+        return submitInput { client ->
+            if (client.isAppleServer && ssh != null) {
+                try {
+                    ssh.copyTextToMac(text)
+                } catch (_: IOException) {
+                    postForConnection(connection) { onFailure("无法写入 Mac 剪贴板，请确认 SSH 与屏幕共享使用同一个 Mac 账户。") }
+                    return@submitInput
+                }
+            } else {
+                client.sendClientCutText(text)
+                Thread.sleep(180)
+            }
+            if (rfb === client) {
                 pressCombo(client, 'v'.code, KeyModifiers(meta = true))
             }
         }
@@ -713,34 +758,28 @@ class SessionViewModel(
         if (event.action == KeyEvent.ACTION_DOWN) {
             if (event.repeatCount == 0) {
                 submitInput { client ->
-                    synchronized(keyStateLock) {
-                        val modifierKeysyms = X11Keys.modifierKeysyms(modifiers)
-                        pressedKeys[keysym] = modifierKeysyms
-                        modifierKeysyms.forEach { modifier ->
-                            val count = modifierKeyCounts.getOrDefault(modifier, 0)
-                            if (count == 0) client.sendKeyEvent(modifier, true)
-                            modifierKeyCounts[modifier] = count + 1
-                        }
-                        client.sendKeyEvent(keysym, true)
+                    val modifierKeysyms = X11Keys.modifierKeysyms(modifiers)
+                    pressedKeys[keysym] = modifierKeysyms
+                    modifierKeysyms.forEach { modifier ->
+                        val count = modifierKeyCounts.getOrDefault(modifier, 0)
+                        if (count == 0) client.sendKeyEvent(modifier, true)
+                        modifierKeyCounts[modifier] = count + 1
                     }
+                    client.sendKeyEvent(keysym, true)
                 }
             }
         } else {
             submitInput { client ->
-                synchronized(keyStateLock) {
-                    val modifierKeysyms = pressedKeys.remove(keysym)
-                        ?: X11Keys.modifierKeysyms(modifiers)
-                    client.sendKeyEvent(keysym, false)
-                    modifierKeysyms.asReversed().forEach { modifier ->
-                        val count = modifierKeyCounts[modifier] ?: 0
-                        when {
-                            count <= 1 -> {
-                                modifierKeyCounts.remove(modifier)
-                                client.sendKeyEvent(modifier, false)
-                            }
-
-                            else -> modifierKeyCounts[modifier] = count - 1
+                val modifierKeysyms = pressedKeys.remove(keysym) ?: return@submitInput
+                client.sendKeyEvent(keysym, false)
+                modifierKeysyms.asReversed().forEach { modifier ->
+                    val count = modifierKeyCounts[modifier] ?: 0
+                    when {
+                        count <= 1 -> {
+                            modifierKeyCounts.remove(modifier)
+                            client.sendKeyEvent(modifier, false)
                         }
+                        else -> modifierKeyCounts[modifier] = count - 1
                     }
                 }
             }

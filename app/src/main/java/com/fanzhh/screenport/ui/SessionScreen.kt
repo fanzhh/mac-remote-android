@@ -16,6 +16,7 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.calculateCentroid
 import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateCentroidSize
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -24,10 +25,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.fillMaxSize
@@ -48,9 +47,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowBack
-import androidx.compose.material.icons.rounded.ArrowDownward
-import androidx.compose.material.icons.rounded.ArrowForward
-import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.ContentPaste
@@ -82,6 +78,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -92,6 +89,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.saveable.rememberSaveable
 import kotlinx.coroutines.CancellationException
@@ -103,7 +101,6 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.Path
@@ -115,18 +112,20 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import com.fanzhh.screenport.protocol.AuthMode
+import com.fanzhh.screenport.data.SessionMode
 import com.fanzhh.screenport.protocol.KeyModifiers
 import com.fanzhh.screenport.protocol.X11Keys
 import kotlin.math.abs
@@ -135,9 +134,58 @@ import kotlin.math.roundToInt
 
 /** Viewport zoom/pan shared between the toolbar and the canvas gestures. */
 private class ViewTransform {
-    var zoom by mutableFloatStateOf(1f)
-    var pan by mutableStateOf(Offset.Zero)
+    private var zoom by mutableFloatStateOf(1f)
+    private var pan by mutableStateOf(Offset.Zero)
+
+    val isZoomed: Boolean get() = zoom > 1f
+
+    fun viewport(bounds: IntSize, desktop: IntSize) = RemoteViewport(bounds, desktop, zoom, pan)
+
+    fun reset() {
+        zoom = 1f
+        pan = Offset.Zero
+    }
+
+    fun change(bounds: IntSize, desktop: IntSize, anchor: Offset, delta: Offset, factor: Float) {
+        val current = viewport(bounds, desktop)
+        if (current.scale <= 0f) return
+        val nextZoom = (zoom * factor).coerceIn(1f, 6f)
+        val center = Offset(bounds.width / 2f, bounds.height / 2f)
+        val nextPan = anchor - center + delta - (anchor - center - current.pan) * (nextZoom / zoom)
+        pan = RemoteViewport(bounds, desktop, nextZoom, nextPan).pan
+        zoom = nextZoom
+    }
 }
+
+internal class RemoteViewport(
+    private val bounds: IntSize,
+    private val desktop: IntSize,
+    zoom: Float,
+    offset: Offset,
+) {
+    val scale = if (desktop.width > 0 && desktop.height > 0) {
+        min(bounds.width.toFloat() / desktop.width, bounds.height.toFloat() / desktop.height) * zoom
+    } else {
+        0f
+    }
+    val width = desktop.width * scale
+    val height = desktop.height * scale
+    private val maxX = ((width - bounds.width) / 2f).coerceAtLeast(0f)
+    private val maxY = ((height - bounds.height) / 2f).coerceAtLeast(0f)
+    val pan = Offset(offset.x.coerceIn(-maxX, maxX), offset.y.coerceIn(-maxY, maxY))
+    val origin = Offset((bounds.width - width) / 2f, (bounds.height - height) / 2f) + pan
+
+    fun toRemote(position: Offset, clamp: Boolean = false): Offset? {
+        if (scale <= 0f || position == Offset.Unspecified) return null
+        val point = (position - origin) / scale
+        if (!clamp && (point.x < 0f || point.y < 0f || point.x >= desktop.width || point.y >= desktop.height)) {
+            return null
+        }
+        return Offset(point.x.coerceIn(0f, (desktop.width - 1).toFloat()), point.y.coerceIn(0f, (desktop.height - 1).toFloat()))
+    }
+}
+
+private enum class MultiTouch { UNDECIDED, TRANSFORM, SCROLL }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -149,20 +197,25 @@ fun SessionScreen(
     val context = LocalContext.current
     val activity = remember(context) { context.findActivity() }
     val transform = remember { ViewTransform() }
-    var mode by remember { mutableStateOf(com.fanzhh.screenport.data.SessionMode.TOUCHPAD) }
+    var mode by rememberSaveable { mutableStateOf(SessionMode.DIRECT) }
     var keyboardVisible by remember { mutableStateOf(false) }
     var shortcutsVisible by remember { mutableStateOf(false) }
     var inputText by rememberSaveable { mutableStateOf("") }
     val keyboard = LocalSoftwareKeyboardController.current
+    val focusManager = LocalFocusManager.current
     var exitConfirmVisible by remember { mutableStateOf(false) }
     var railPopup by remember { mutableStateOf<String?>(null) }
     var railExpanded by remember { mutableStateOf(false) }
     var kbOffset by remember { mutableStateOf(Offset.Zero) }
     var kbPanelSize by remember { mutableStateOf(IntSize.Zero) }
+    var kbAvailableSize by remember { mutableStateOf(IntSize.Zero) }
+    var kbOpacity by rememberSaveable { mutableFloatStateOf(0.72f) }
+    var kbSettingsVisible by remember { mutableStateOf(false) }
     var sticky by remember { mutableStateOf(KeyModifiers()) }
     val inPip = SessionWindowState.inPip
     var adaptMacDisplay by rememberSaveable { mutableStateOf(false) }
     var viewportSize by remember { mutableStateOf(IntSize.Zero) }
+    var canvasSize by remember { mutableStateOf(IntSize.Zero) }
     val configuration = LocalConfiguration.current
     val localDensity = LocalDensity.current
     val density = localDensity.density
@@ -182,8 +235,6 @@ fun SessionScreen(
         delay(350)
         try {
             session.adaptMacDisplay(targetWidth, targetHeight)
-            transform.zoom = 1f
-            transform.pan = Offset.Zero
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: Exception) {
@@ -258,6 +309,7 @@ fun SessionScreen(
 
     fun closeKeyboard() {
         keyboard?.hide()
+        focusManager.clearFocus()
         keyboardVisible = false
     }
 
@@ -295,103 +347,138 @@ fun SessionScreen(
         Box(
             Modifier
                 .fillMaxSize()
-                .clipToBounds()
-                .focusRequester(focusRequester)
-                .onPreviewKeyEvent { event -> session.handleHardwareKey(event.nativeKeyEvent) }
-                .focusable(),
+                .clipToBounds(),
         ) {
             RemoteCanvas(
                 session = session,
                 mode = mode,
                 viewOnly = session.viewOnly,
                 transform = transform,
-                modifier = Modifier.fillMaxSize(),
+                onGestureStart = {
+                    railPopup = null
+                    railExpanded = false
+                    if (!imeVisible) focusRequester.requestFocus()
+                },
+                modifier = Modifier.fillMaxSize()
+                    .imePadding()
+                    .onSizeChanged { canvasSize = it }
+                    .focusRequester(focusRequester)
+                    .onPreviewKeyEvent { event -> session.handleHardwareKey(event.nativeKeyEvent) }
+                    .focusable(),
             )
 
             if (!inPip && keyboardVisible && !session.viewOnly && session.phase == SessionPhase.CONNECTED) {
                 val inputFocus = remember { FocusRequester() }
-                val maxUp = (viewportSize.height - kbPanelSize.height).toFloat()
-                Column(
-                    Modifier
-                        .align(Alignment.BottomCenter)
-                        .fillMaxWidth()
-                        .windowInsetsPadding(
-                            WindowInsets.safeDrawing.only(
-                                WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal,
-                            ),
-                        )
-                        .clip(RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp))
-                        .background(Panel.copy(alpha = 0.85f))
-                        .onSizeChanged { kbPanelSize = it }
-                        .offset { IntOffset(kbOffset.x.roundToInt(), kbOffset.y.roundToInt()) }
-                        .padding(horizontal = 10.dp, vertical = 4.dp),
-                ) {
-                    Box(
-                        Modifier
-                            .align(Alignment.CenterHorizontally)
-                            .padding(vertical = 2.dp)
-                            .pointerInput(Unit) {
-                                detectDragGestures(onDrag = { change, drag ->
-                                    change.consume()
-                                    val nextY = (kbOffset.y + drag.y).coerceIn(-maxUp.coerceAtLeast(0f), 0f)
-                                    kbOffset = Offset(kbOffset.x, nextY)
-                                })
-                            },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            Icons.Rounded.DragIndicator,
-                            contentDescription = "拖动调整位置",
-                            tint = TextTertiary,
-                            modifier = Modifier.size(18.dp),
-                        )
-                    }
-                    if (!imeVisible) {
-                        KeyboardPanel(
-                            sticky = sticky,
-                            onToggleCtrl = { sticky = sticky.copy(ctrl = !sticky.ctrl) },
-                            onToggleAlt = { sticky = sticky.copy(alt = !sticky.alt) },
-                            onToggleMeta = { sticky = sticky.copy(meta = !sticky.meta) },
-                            onToggleShift = { sticky = sticky.copy(shift = !sticky.shift) },
-                            onKey = { session.tapKey(it, sticky) },
-                            onText = {
-                                inputFocus.requestFocus()
-                                keyboard?.show()
-                            },
-                            onShortcuts = { shortcutsVisible = true },
-                        )
-                    }
-                    RemoteTextInput(
-                        text = inputText,
-                        showTypeAction = !imeVisible,
-                        onTextChange = { inputText = it.take(4000) },
-                        focusRequester = inputFocus,
-                        onClose = { closeKeyboard() },
-                        onSend = {
-                            if (inputText.isNotEmpty()) {
-                                session.pasteText(inputText)
-                                inputText = ""
-                            }
-                        },
-                        onType = {
-                            if (inputText.isNotEmpty()) {
-                                session.typeText(inputText)
-                                inputText = ""
-                            }
-                        },
-                    )
-                }
-            }
-
-            if (!inPip && (railPopup != null || railExpanded)) {
+                val maxUp = (kbAvailableSize.height - kbPanelSize.height).coerceAtLeast(0).toFloat()
+                val maxAcross = (kbAvailableSize.width - kbPanelSize.width).coerceAtLeast(0) / 2f
                 Box(
-                    Modifier
-                        .matchParentSize()
-                        .clickable {
-                            railPopup = null
-                            railExpanded = false
-                        },
-                )
+                    Modifier.matchParentSize()
+                        .windowInsetsPadding(WindowInsets.safeDrawing)
+                        .onSizeChanged { kbAvailableSize = it },
+                ) {
+                    Column(
+                        Modifier
+                            .align(Alignment.BottomCenter)
+                            .padding(4.dp)
+                            .widthIn(max = 380.dp)
+                            .fillMaxWidth(0.87f)
+                            .offset {
+                                IntOffset(
+                                    kbOffset.x.coerceIn(-maxAcross, maxAcross).roundToInt(),
+                                    kbOffset.y.coerceIn(-maxUp, 0f).roundToInt(),
+                                )
+                            }
+                            .onSizeChanged { kbPanelSize = it }
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(Panel.copy(alpha = kbOpacity))
+                            .border(1.dp, PanelBorder.copy(alpha = 0.65f), RoundedCornerShape(16.dp))
+                            .padding(horizontal = 8.dp, vertical = 2.dp),
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(
+                                Modifier
+                                    .weight(1f)
+                                    .height(38.dp)
+                                    .pointerInput(maxAcross, maxUp) {
+                                        detectDragGestures { change, drag ->
+                                            change.consume()
+                                            val currentX = kbOffset.x.coerceIn(-maxAcross, maxAcross)
+                                            val currentY = kbOffset.y.coerceIn(-maxUp, 0f)
+                                            kbOffset = Offset(
+                                                (currentX + drag.x).coerceIn(-maxAcross, maxAcross),
+                                                (currentY + drag.y).coerceIn(-maxUp, 0f),
+                                            )
+                                        }
+                                    },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    Icons.Rounded.DragIndicator,
+                                    contentDescription = "拖动调整位置",
+                                    tint = TextTertiary,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                            IconButton(
+                                onClick = { kbSettingsVisible = !kbSettingsVisible },
+                                modifier = Modifier.size(38.dp),
+                            ) {
+                                Icon(Icons.Rounded.Tune, contentDescription = "键盘透明度", tint = TextSecondary)
+                            }
+                            IconButton(onClick = { closeKeyboard() }, modifier = Modifier.size(38.dp)) {
+                                Icon(Icons.Rounded.KeyboardHide, contentDescription = "收起键盘", tint = TextSecondary)
+                            }
+                        }
+                        if (kbSettingsVisible) {
+                            Slider(
+                                modifier = Modifier.semantics { contentDescription = "面板不透明度" },
+                                value = kbOpacity,
+                                onValueChange = { kbOpacity = it },
+                                valueRange = 0.28f..1f,
+                            )
+                        }
+                        if (!imeVisible) {
+                            KeyboardPanel(
+                                sticky = sticky,
+                                onToggleCtrl = { sticky = sticky.copy(ctrl = !sticky.ctrl) },
+                                onToggleAlt = { sticky = sticky.copy(alt = !sticky.alt) },
+                                onToggleMeta = { sticky = sticky.copy(meta = !sticky.meta) },
+                                onToggleShift = { sticky = sticky.copy(shift = !sticky.shift) },
+                                onKey = { session.tapKey(it, sticky) },
+                                onText = {
+                                    inputFocus.requestFocus()
+                                    keyboard?.show()
+                                },
+                                onShortcuts = { shortcutsVisible = true },
+                            )
+                        }
+                        RemoteTextInput(
+                            text = inputText,
+                            showTypeAction = !imeVisible,
+                            onTextChange = { inputText = it.take(4000) },
+                            focusRequester = inputFocus,
+                            onSend = {
+                                val draft = inputText
+                                val sent = session.sendText(draft) { message ->
+                                    if (inputText.isEmpty()) inputText = draft
+                                    Toast.makeText(context, message, Toast.LENGTH_LONG).show()
+                                }
+                                if (sent) {
+                                    keyboard?.hide()
+                                    focusManager.clearFocus()
+                                    inputText = ""
+                                }
+                            },
+                            onType = {
+                                if (session.typeText(inputText)) {
+                                    keyboard?.hide()
+                                    focusManager.clearFocus()
+                                    inputText = ""
+                                }
+                            },
+                        )
+                    }
+                }
             }
 
             if (!inPip && railPopup != null) {
@@ -415,10 +502,10 @@ fun SessionScreen(
                                     .clip(RoundedCornerShape(14.dp))
                                     .background(AccentSoft)
                                     .clickable {
-                                        mode = if (mode == com.fanzhh.screenport.data.SessionMode.TOUCHPAD) {
-                                            com.fanzhh.screenport.data.SessionMode.DIRECT
+                                        mode = if (mode == SessionMode.TOUCHPAD) {
+                                            SessionMode.DIRECT
                                         } else {
-                                            com.fanzhh.screenport.data.SessionMode.TOUCHPAD
+                                            SessionMode.TOUCHPAD
                                         }
                                     }
                                     .padding(horizontal = 12.dp, vertical = 10.dp),
@@ -432,7 +519,7 @@ fun SessionScreen(
                                     )
                                     Spacer(Modifier.width(6.dp))
                                     Text(
-                                        if (mode == com.fanzhh.screenport.data.SessionMode.TOUCHPAD) "触控板模式" else "直接操作模式",
+                                        if (mode == SessionMode.TOUCHPAD) "触控板模式" else "直接操作模式",
                                         style = MaterialTheme.typography.labelMedium,
                                         color = TextPrimary,
                                     )
@@ -457,15 +544,15 @@ fun SessionScreen(
 
                         "zoom" -> {
                             PopupAction("适合屏幕", Icons.Rounded.FitScreen) {
-                                transform.zoom = 1f
-                                transform.pan = Offset.Zero
+                                transform.reset()
                             }
                             PopupAction("放大", Icons.Rounded.ZoomIn) {
-                                transform.zoom = (transform.zoom * 1.35f).coerceIn(1f, 6f)
+                                transform.change(canvasSize, IntSize(session.remoteWidth, session.remoteHeight),
+                                    Offset(canvasSize.width / 2f, canvasSize.height / 2f), Offset.Zero, 1.35f)
                             }
                             PopupAction("缩小", Icons.Rounded.ZoomOut) {
-                                transform.zoom = (transform.zoom / 1.35f).coerceIn(1f, 6f)
-                                if (transform.zoom <= 1.01f) transform.pan = Offset.Zero
+                                transform.change(canvasSize, IntSize(session.remoteWidth, session.remoteHeight),
+                                    Offset(canvasSize.width / 2f, canvasSize.height / 2f), Offset.Zero, 1f / 1.35f)
                             }
                         }
 
@@ -592,7 +679,9 @@ fun SessionScreen(
                         .align(Alignment.CenterEnd)
                         .statusBarsPadding()
                         .navigationBarsPadding()
-                        .padding(end = 8.dp, top = 8.dp, bottom = 8.dp),
+                        .imePadding()
+                        .padding(end = 8.dp, top = 8.dp, bottom = 8.dp)
+                        .verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
@@ -762,323 +851,156 @@ fun SessionScreen(
 @Composable
 private fun RemoteCanvas(
     session: SessionViewModel,
-    mode: com.fanzhh.screenport.data.SessionMode,
+    mode: SessionMode,
     viewOnly: Boolean,
     transform: ViewTransform,
+    onGestureStart: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    var viewport by remember { mutableStateOf(IntSize.Zero) }
-    val phase = session.phase
-    val connected = phase == SessionPhase.CONNECTED
+    val connected = session.phase == SessionPhase.CONNECTED
+    val desktop = IntSize(session.remoteWidth, session.remoteHeight)
+    val dismissControls by rememberUpdatedState(onGestureStart)
 
-    Box(
-        modifier
-            .onSizeChanged { viewport = it }
-            .pointerInput(mode, viewOnly, connected) {
-                if (!connected) return@pointerInput
-                val remoteWidth = session.remoteWidth
-                val remoteHeight = session.remoteHeight
-                if (remoteWidth <= 0 || remoteHeight <= 0) return@pointerInput
+    Canvas(
+        modifier.pointerInput(mode, viewOnly, connected, desktop) {
+            if (!connected || desktop.width <= 0 || desktop.height <= 0) return@pointerInput
+            val direct = mode == SessionMode.DIRECT
 
-                fun fitScale(): Float {
-                    if (viewport.width == 0 || viewport.height == 0) return 1f
-                    return min(
-                        viewport.width.toFloat() / remoteWidth,
-                        viewport.height.toFloat() / remoteHeight,
-                    ) * transform.zoom
-                }
-
-                fun clampedPan(candidate: Offset, zoomValue: Float): Offset {
-                    if (viewport.width == 0) return Offset.Zero
-                    val scale = min(
-                        viewport.width.toFloat() / remoteWidth,
-                        viewport.height.toFloat() / remoteHeight,
-                    ) * zoomValue
-                    val maxX = ((remoteWidth * scale - viewport.width) / 2f).coerceAtLeast(0f)
-                    val maxY = ((remoteHeight * scale - viewport.height) / 2f).coerceAtLeast(0f)
-                    return Offset(
-                        candidate.x.coerceIn(-maxX, maxX),
-                        candidate.y.coerceIn(-maxY, maxY),
-                    )
-                }
-
-                fun imageOrigin(scale: Float): Offset {
-                    val pan = clampedPan(transform.pan, transform.zoom)
-                    return Offset(
-                        (viewport.width - remoteWidth * scale) / 2f + pan.x,
-                        (viewport.height - remoteHeight * scale) / 2f + pan.y,
-                    )
-                }
-
-                fun toRemote(position: Offset): Offset? {
-                    val scale = fitScale()
-                    if (scale <= 0f) return null
-                    val origin = imageOrigin(scale)
-                    val rx = (position.x - origin.x) / scale
-                    val ry = (position.y - origin.y) / scale
-                    if (rx < 0f || ry < 0f || rx > remoteWidth || ry > remoteHeight) return null
-                    return Offset(rx, ry)
-                }
-
-                if (viewOnly) {
-                    awaitEachGesture {
-                        awaitFirstDown(requireUnconsumed = false)
-                        var previousCentroid: Offset? = null
-                        while (true) {
-                            val event = awaitPointerEvent()
-                            val pressed = event.changes.filter { it.pressed }
-                            if (pressed.isEmpty()) break
-                            val centroid = event.calculateCentroid()
-                            val zoomChange = event.calculateZoom()
-                            if (abs(zoomChange - 1f) > 0.01f) {
-                                transform.zoom = (transform.zoom * zoomChange).coerceIn(1f, 6f)
-                            }
-                            val previous = previousCentroid
-                            if (previous != null && pressed.size >= 2) {
-                                transform.pan = clampedPan(
-                                    transform.pan + (centroid - previous),
-                                    transform.zoom,
-                                )
-                            }
-                            previousCentroid = centroid
-                            if (transform.zoom <= 1.01f) transform.pan = Offset.Zero
-                            event.changes.forEach { it.consume() }
-                        }
-                    }
-                    return@pointerInput
-                }
-
-                if (mode == com.fanzhh.screenport.data.SessionMode.TOUCHPAD) {
-                    awaitEachGesture {
-                        val down = awaitFirstDown(requireUnconsumed = false)
-                        down.consume()
-                        val startedAt = down.uptimeMillis
-                        var lastEventAt = startedAt
-                        var lastPosition = down.position
-                        var singleTravel = 0f
-                        var multiTravel = 0f
-                        var maxPointers = 1
-                        var lastCentroid: Offset? = null
-                        var pinchUsed = false
-
-                        while (true) {
-                            val event = awaitPointerEvent()
-                            lastEventAt = event.changes.maxOfOrNull { it.uptimeMillis } ?: lastEventAt
-                            val pressed = event.changes.filter { it.pressed }
-                            if (pressed.isEmpty()) break
-                            maxPointers = maxOf(maxPointers, pressed.size)
-                            if (pressed.size == 1) {
-                                val change = pressed.first()
-                                val delta = change.position - lastPosition
-                                singleTravel += delta.getDistance()
-                                if (singleTravel > 4f && !pinchUsed) {
-                                    session.touchpadMove(
-                                        delta.x,
-                                        delta.y,
-                                        size.width.toFloat(),
-                                    )
-                                }
-                                lastPosition = change.position
-                                lastCentroid = null
-                                change.consume()
-                            } else {
-                                val centroid = event.calculateCentroid()
-                                val zoomChange = event.calculateZoom()
-                                if (abs(zoomChange - 1f) > 0.02f) {
-                                    pinchUsed = true
-                                    transform.zoom =
-                                        (transform.zoom * zoomChange).coerceIn(1f, 6f)
-                                    transform.pan = clampedPan(
-                                        transform.pan + event.calculatePan(),
-                                        transform.zoom,
-                                    )
-                                    if (transform.zoom <= 1.01f) transform.pan = Offset.Zero
-                                } else {
-                                    val previous = lastCentroid
-                                    if (previous != null) {
-                                        val delta = centroid - previous
-                                        multiTravel += delta.getDistance()
-                                        if (!pinchUsed) session.scroll(delta.y)
-                                    }
-                                }
-                                lastCentroid = centroid
-                                event.changes.forEach { it.consume() }
-                            }
-                        }
-
-                        val duration = lastEventAt - startedAt
-                        if (!pinchUsed && maxPointers == 1 &&
-                            singleTravel < 12f && duration < 420
-                        ) {
-                            session.click(1)
-                        } else if (!pinchUsed && maxPointers >= 2 &&
-                            multiTravel < 20f && duration < 520
-                        ) {
-                            session.click(4)
-                        }
+            fun click(position: Offset, button: Int) {
+                if (viewOnly) return
+                if (direct) {
+                    transform.viewport(size, desktop).toRemote(position)?.let {
+                        session.clickAt(it.x, it.y, button)
                     }
                 } else {
-                    awaitEachGesture {
-                        val down = awaitFirstDown(requireUnconsumed = false)
-                        down.consume()
-                        val touchSlop = viewConfiguration.touchSlop
-                        val startedAt = down.uptimeMillis
-                        var lastEventAt = startedAt
-                        var lastPosition = down.position
-                        var singleTravel = 0f
-                        var dragging = false
-                        var multi = false
-                        var pinchUsed = false
-                        var maxPointers = 1
-                        var multiTravel = 0f
-                        var lastCentroid: Offset? = null
-                        var multiStartCentroid: Offset? = null
-                        val downRemote = toRemote(down.position)
-                        var lastRemote = downRemote ?: Offset.Zero
+                    session.click(button)
+                }
+            }
 
-                        while (true) {
-                            val event = awaitPointerEvent()
-                            lastEventAt = event.changes.maxOfOrNull { it.uptimeMillis } ?: lastEventAt
-                            val pressed = event.changes.filter { it.pressed }
-                            if (pressed.isEmpty()) break
-                            maxPointers = maxOf(maxPointers, pressed.size)
+            awaitEachGesture {
+                val down = awaitFirstDown()
+                down.consume()
+                dismissControls()
+                val slop = viewConfiguration.touchSlop
+                val downRemote = transform.viewport(size, desktop).toRemote(down.position)
+                var lastRemote = downRemote ?: Offset.Zero
+                var dragging = false
+                var moved = false
+                var multiOrigin: Offset? = null
+                var multiTouch = MultiTouch.UNDECIDED
+                var pendingPan = Offset.Zero
+                var pendingZoom = 1f
+                var releasedAt = down.uptimeMillis
+                var completed = false
 
-                            if (multi) {
-                                if (pressed.size >= 2) {
-                                    val centroid = event.calculateCentroid()
-                                    if (multiStartCentroid == null) multiStartCentroid = centroid
-                                    val zoomChange = event.calculateZoom()
-                                    if (abs(zoomChange - 1f) > 0.02f) {
-                                        pinchUsed = true
-                                        transform.zoom =
-                                            (transform.zoom * zoomChange).coerceIn(1f, 6f)
-                                        transform.pan = clampedPan(
-                                            transform.pan + event.calculatePan(),
-                                            transform.zoom,
-                                        )
-                                        if (transform.zoom <= 1.01f) transform.pan = Offset.Zero
-                                    } else {
-                                        val previous = lastCentroid
-                                        if (previous != null) {
-                                            val delta = centroid - previous
-                                            multiTravel += delta.getDistance()
-                                            if (!pinchUsed) {
-                                                val at = toRemote(centroid)
-                                                session.scroll(
-                                                    delta.y,
-                                                    at?.x ?: session.cursorX,
-                                                    at?.y ?: session.cursorY,
-                                                )
-                                            }
+                fun releaseDrag() {
+                    if (dragging) session.pointerUp(lastRemote.x, lastRemote.y)
+                    dragging = false
+                }
+
+                try {
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        if (event.changes.any { it.isConsumed }) break
+                        val pressed = event.changes.filter { it.pressed }
+                        if (pressed.isEmpty()) {
+                            releasedAt = event.changes.maxOf { it.uptimeMillis }
+                            completed = true
+                            break
+                        }
+                        if (pressed.size >= 2) {
+                            val first = pressed[0]
+                            val second = pressed[1]
+                            if (multiOrigin == null) {
+                                multiOrigin = (first.position + second.position) / 2f
+                                releaseDrag()
+                            }
+                            val anchor = event.calculateCentroid(useCurrent = false)
+                            val pan = event.calculatePan()
+                            val zoom = event.calculateZoom()
+                            if (multiTouch == MultiTouch.UNDECIDED) {
+                                pendingPan += pan
+                                pendingZoom *= zoom
+                                val pinchDistance = abs(1f - pendingZoom) * event.calculateCentroidSize(false)
+                                multiTouch = when {
+                                    pinchDistance > slop -> MultiTouch.TRANSFORM
+                                    pendingPan.getDistance() <= slop -> MultiTouch.UNDECIDED
+                                    transform.isZoomed || viewOnly -> MultiTouch.TRANSFORM
+                                    else -> MultiTouch.SCROLL
+                                }
+                                if (multiTouch == MultiTouch.TRANSFORM && anchor != Offset.Unspecified) {
+                                    transform.change(size, desktop, anchor - (pendingPan - pan), pendingPan, pendingZoom)
+                                }
+                                if (multiTouch == MultiTouch.SCROLL) {
+                                    val remote = transform.viewport(size, desktop).toRemote(multiOrigin)
+                                    session.scroll(pendingPan.y, remote?.x ?: session.cursorX, remote?.y ?: session.cursorY)
+                                }
+                            } else if (multiTouch == MultiTouch.TRANSFORM && anchor != Offset.Unspecified) {
+                                transform.change(size, desktop, anchor, pan, zoom)
+                            } else if (multiTouch == MultiTouch.SCROLL) {
+                                val remote = transform.viewport(size, desktop).toRemote(event.calculateCentroid())
+                                session.scroll(pan.y, remote?.x ?: session.cursorX, remote?.y ?: session.cursorY)
+                            }
+                        } else if (multiOrigin == null) {
+                            val change = pressed.single()
+                            val travel = change.position - down.position
+                            val delta = if (moved) change.position - change.previousPosition else travel
+                            moved = moved || travel.getDistance() > slop
+                            if (moved) {
+                                when {
+                                    viewOnly -> transform.change(size, desktop, change.previousPosition, delta, 1f)
+                                    !direct -> {
+                                        val display = transform.viewport(size, desktop)
+                                        session.touchpadMove(delta.x, delta.y, display.width)
+                                    }
+                                    downRemote != null -> {
+                                        if (!dragging) {
+                                            session.pointerDown(downRemote.x, downRemote.y, 1)
+                                            dragging = true
+                                        }
+                                        transform.viewport(size, desktop).toRemote(change.position, clamp = true)?.let {
+                                            lastRemote = it
+                                            session.pointerMove(it.x, it.y, 1)
                                         }
                                     }
-                                    lastCentroid = centroid
                                 }
-                                event.changes.forEach { it.consume() }
-                                continue
                             }
-
-                            if (pressed.size > 1) {
-                                multi = true
-                                if (dragging) {
-                                    session.pointerUp(lastRemote.x, lastRemote.y)
-                                    dragging = false
-                                }
-                                multiStartCentroid = event.calculateCentroid()
-                                lastCentroid = multiStartCentroid
-                                event.changes.forEach { it.consume() }
-                                continue
-                            }
-
-                            val change = pressed.first()
-                            val position = change.position
-                            val delta = position - lastPosition
-                            singleTravel += delta.getDistance()
-                            lastPosition = position
-                            val remote = toRemote(position)
-                            if (remote != null) {
-                                if (!dragging && singleTravel > touchSlop) {
-                                    dragging = true
-                                    downRemote?.let {
-                                        session.pointerDown(it.x, it.y, 1)
-                                    }
-                                }
-                                if (dragging) {
-                                    session.pointerMove(remote.x, remote.y, 1)
-                                }
-                                lastRemote = remote
-                            }
-                            change.consume()
                         }
-
-                        if (dragging) {
-                            session.pointerUp(lastRemote.x, lastRemote.y)
-                        }
-                        val duration = lastEventAt - startedAt
-                        if (multi) {
-                            if (!pinchUsed && multiTravel < 22f && duration < 520) {
-                                multiStartCentroid?.let { centroid ->
-                                    toRemote(centroid)?.let { remote ->
-                                        session.clickAt(remote.x, remote.y, 4)
-                                    }
-                                }
-                            }
-                        } else if (!pinchUsed && maxPointers == 1 &&
-                            singleTravel < 12f && duration < 450
-                        ) {
-                            downRemote?.let { session.clickAt(it.x, it.y, 1) }
-                        }
+                        event.changes.forEach { it.consume() }
+                    }
+                } finally {
+                    releaseDrag()
+                }
+                val secondTap = multiOrigin
+                if (completed && !moved) {
+                    if (secondTap == null) click(down.position, 1)
+                    else if (multiTouch == MultiTouch.UNDECIDED && releasedAt - down.uptimeMillis < 520) {
+                        click(secondTap, 4)
                     }
                 }
-            },
+            }
+        },
     ) {
-        Canvas(Modifier.fillMaxSize()) {
-            drawRect(PageBackground)
-            val version = session.frameTick
-            val bitmap = session.bitmap
-            if (bitmap != null && version >= 0 && session.remoteWidth > 0) {
-                val baseScale = min(
-                    size.width / bitmap.width,
-                    size.height / bitmap.height,
-                ) * transform.zoom
-                val pan = {
-                    val maxX = ((bitmap.width * baseScale - size.width) / 2f)
-                        .coerceAtLeast(0f)
-                    val maxY = ((bitmap.height * baseScale - size.height) / 2f)
-                        .coerceAtLeast(0f)
-                    Offset(
-                        transform.pan.x.coerceIn(-maxX, maxX),
-                        transform.pan.y.coerceIn(-maxY, maxY),
-                    )
-                }()
-                val left = (size.width - bitmap.width * baseScale) / 2f + pan.x
-                val top = (size.height - bitmap.height * baseScale) / 2f + pan.y
-                val dstWidth = (bitmap.width * baseScale).roundToInt()
-                val dstHeight = (bitmap.height * baseScale).roundToInt()
-                synchronized(session.bitmapLock) {
-                    drawImage(
-                        image = bitmap.asImageBitmap(),
-                        srcOffset = IntOffset.Zero,
-                        srcSize = IntSize(bitmap.width, bitmap.height),
-                        dstOffset = IntOffset(left.roundToInt(), top.roundToInt()),
-                        dstSize = IntSize(dstWidth, dstHeight),
-                        filterQuality = if (baseScale < 0.999f) {
-                            FilterQuality.Medium
-                        } else {
-                            FilterQuality.None
-                        },
-                    )
-                }
-
-                if (mode == com.fanzhh.screenport.data.SessionMode.TOUCHPAD &&
-                    session.phase == SessionPhase.CONNECTED
-                ) {
-                    val cx = left + session.cursorX * baseScale
-                    val cy = top + session.cursorY * baseScale
-                    if (cx in -40f..size.width + 40f && cy in -40f..size.height + 40f) {
-                        drawCursor(cx, cy, 17.dp.toPx())
-                    }
-                }
+        drawRect(PageBackground)
+        session.frameTick
+        val bitmap = session.bitmap ?: return@Canvas
+        val bounds = IntSize(size.width.roundToInt(), size.height.roundToInt())
+        val bitmapSize = IntSize(bitmap.width, bitmap.height)
+        val display = transform.viewport(bounds, bitmapSize)
+        if (display.scale <= 0f) return@Canvas
+        synchronized(session.bitmapLock) {
+            drawImage(
+                image = bitmap.asImageBitmap(),
+                srcSize = bitmapSize,
+                dstOffset = IntOffset(display.origin.x.roundToInt(), display.origin.y.roundToInt()),
+                dstSize = IntSize(display.width.roundToInt().coerceAtLeast(1), display.height.roundToInt().coerceAtLeast(1)),
+                filterQuality = FilterQuality.Low,
+            )
+        }
+        if (mode == SessionMode.TOUCHPAD && connected && !viewOnly) {
+            val cursor = display.origin + Offset(session.cursorX, session.cursorY) * display.scale
+            if (cursor.x in -40f..size.width + 40f && cursor.y in -40f..size.height + 40f) {
+                drawCursor(cursor.x, cursor.y, 17.dp.toPx())
             }
         }
     }
@@ -1238,9 +1160,7 @@ private fun KeyboardPanel(
         Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(20.dp))
-            .background(Panel)
-            .border(1.dp, PanelBorder, RoundedCornerShape(20.dp))
-            .padding(10.dp),
+            .padding(vertical = 4.dp),
     ) {
         Row(
             Modifier.horizontalScroll(rememberScrollState()),
@@ -1472,7 +1392,6 @@ private fun RemoteTextInput(
     showTypeAction: Boolean,
     onTextChange: (String) -> Unit,
     focusRequester: FocusRequester,
-    onClose: () -> Unit,
     onSend: () -> Unit,
     onType: () -> Unit,
 ) {
@@ -1497,9 +1416,6 @@ private fun RemoteTextInput(
             ),
         )
         TextButton(onClick = onSend, enabled = text.isNotEmpty()) { Text("发送") }
-        IconButton(onClick = onClose) {
-            Icon(Icons.Rounded.KeyboardHide, contentDescription = "收起键盘")
-        }
     }
     if (showTypeAction && text.isNotEmpty()) {
         TextButton(onClick = onType) { Text("逐字键入") }
