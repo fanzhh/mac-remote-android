@@ -697,6 +697,11 @@ class RfbClient(
     }
 
     fun sendClientCutText(text: String) {
+        if (options.appleVirtualDisplay) {
+            val message = applePasteboardMessage(text.take(128 * 1024))
+            writeMessage { write(message) }
+            return
+        }
         val bytes = text.toByteArray(Charsets.UTF_8)
         val length = minOf(bytes.size, 512 * 1024)
         writeMessage {

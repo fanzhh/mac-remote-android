@@ -691,11 +691,12 @@ class SessionViewModel(
      */
     fun pasteText(text: String) {
         if (phase != SessionPhase.CONNECTED || viewOnly || text.isEmpty()) return
-        val client = rfb ?: return
-        client.sendClientCutText(text.take(256 * 1024))
-        scope.launch {
-            kotlinx.coroutines.delay(260)
-            tapKey('v'.code, KeyModifiers(meta = true))
+        submitInput { client ->
+            client.sendClientCutText(text.take(256 * 1024))
+            Thread.sleep(260)
+            if (rfb === client && phase == SessionPhase.CONNECTED && !viewOnly) {
+                pressCombo(client, 'v'.code, KeyModifiers(meta = true))
+            }
         }
     }
 
