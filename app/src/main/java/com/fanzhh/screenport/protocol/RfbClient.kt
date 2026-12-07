@@ -481,6 +481,7 @@ class RfbClient(
             }
         }
 
+        var publish: DirtyRect? = null
         if (options.appleVirtualDisplay) {
             synchronized(displayLock) {
                 val size = newVirtualSize
@@ -488,8 +489,24 @@ class RfbClient(
                     virtualLayoutReceived = true
                     displayResizeInProgress = false
                     fullFramePending = false
-                    if (size != (width to height)) applyResize(size.first, size.second)
-                    dirty = DirtyRect(0, 0, width, height)
+                    if (size != (width to height)) {
+                        // A layout message only announces the new geometry; its
+                        // pixels have not arrived yet. Keep the previous image
+                        // on screen and publish once real pixels of the new
+                        // size land, so the display never swaps to a blank or
+                        // half-painted desktop at the announced size.
+                        applyResize(size.first, size.second)
+                        val pending = dirty
+                        if (pending != null &&
+                            pending.x + pending.width <= width && pending.y + pending.height <= height
+                        ) {
+                            publish = pending
+                        }
+                    } else {
+                        // Same-size layout frames carry no new pixels either;
+                        // only publish pixel rects that this update decoded.
+                        publish = dirty
+                    }
                     sendPendingDisplaySize()
                     if (!displayResizeInProgress) {
                         writeMessage { writeAppleUpdateArming(width, height) }
@@ -503,14 +520,16 @@ class RfbClient(
                     if (!displayResizeInProgress) {
                         writeMessage { writeAppleUpdateArming(width, height) }
                     }
+                    publish = dirty
                 }
             }
         } else {
             sendUpdateRequest(incremental = true)
+            publish = dirty
         }
-        if (!options.appleVirtualDisplay || virtualLayoutReceived) {
+        if (publish != null) {
             framesReceived++
-            callbacks.onFrame(dirty)
+            callbacks.onFrame(publish)
         }
     }
 

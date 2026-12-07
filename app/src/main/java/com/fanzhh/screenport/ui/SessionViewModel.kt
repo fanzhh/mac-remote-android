@@ -234,7 +234,7 @@ class SessionViewModel(
         }
 
         override fun onFrame(dirty: DirtyRect?) {
-            copyFrame(connection, dirty)
+            if (dirty != null) copyFrame(connection, dirty)
         }
 
         override fun onResize(width: Int, height: Int) {
@@ -436,13 +436,13 @@ class SessionViewModel(
 
     // --- Framebuffer -------------------------------------------------------------
 
-    private fun copyFrame(connection: Int, dirty: DirtyRect?) {
+    private fun copyFrame(connection: Int, dirty: DirtyRect) {
         if (connection != connectionId) return
         val client = rfb ?: return
         val width = client.width
         val height = client.height
         if (width <= 0 || height <= 0) return
-        var rect = dirty ?: DirtyRect(0, 0, width, height)
+        var rect = dirty
         if (rect.width <= 0 || rect.height <= 0) return
         if (rect.x < 0 || rect.y < 0 || rect.x + rect.width > width || rect.y + rect.height > height) {
             rect = DirtyRect(0, 0, width, height)
@@ -704,44 +704,67 @@ class SessionViewModel(
         submitInput(allowViewOnly = true) { it.requestFullFrame() }
     }
 
-    /** Type text one keysym at a time; used for hardware-keyboard-like input. */
-    fun typeText(text: String): Boolean {
-        if (text.isEmpty()) return false
-        val trimmed = text.take(4000)
-        return submitInput { client ->
-            // Apple Remote Desktop keeps its existing inter-key pacing.
-            val keys = IntArray(if (client.isAppleServer) 1 else 64)
-            var index = 0
-            while (index < trimmed.length && rfb === client) {
-                var count = 0
-                while (count < keys.size && index < trimmed.length) {
-                    val codePoint = trimmed.codePointAt(index)
-                    index += Character.charCount(codePoint)
-                    keys[count++] = when (codePoint) {
-                        '\n'.code, '\r'.code -> X11Keys.RETURN
-                        '\t'.code -> X11Keys.TAB
-                        else -> if (codePoint in 0x20..0xFF) codePoint else 0x01000000 or codePoint
-                    }
-                }
-                client.sendKeyPresses(keys, count)
-                if (client.isAppleServer && index < trimmed.length) Thread.sleep(8)
-            }
-        }
+    /** Outcome of a text send; keeps the draft until the host accepted it. */
+    interface TextSendListener {
+        /** The text reached the host; the UI may release the matching draft. */
+        fun onTextSent() {}
+
+        /** The send failed; the draft must stay editable for retry. */
+        fun onTextFailure(message: String) {}
     }
 
-    fun sendText(text: String, onFailure: (String) -> Unit): Boolean {
+    /** Type text one keysym at a time; used for hardware-keyboard-like input. */
+    fun typeText(text: String): Boolean = typeText(text, null)
+
+    fun typeText(text: String, listener: TextSendListener?): Boolean {
+        if (text.isEmpty()) return false
+        val trimmed = text.take(4000)
+        val connection = connectionId
+        val queued = submitInput { client ->
+            try {
+                // Apple Remote Desktop keeps its existing inter-key pacing.
+                val keys = IntArray(if (client.isAppleServer) 1 else 64)
+                var index = 0
+                while (index < trimmed.length && rfb === client) {
+                    var count = 0
+                    while (count < keys.size && index < trimmed.length) {
+                        val codePoint = trimmed.codePointAt(index)
+                        index += Character.charCount(codePoint)
+                        keys[count++] = when (codePoint) {
+                            '\n'.code, '\r'.code -> X11Keys.RETURN
+                            '\t'.code -> X11Keys.TAB
+                            else -> if (codePoint in 0x20..0xFF) codePoint else 0x01000000 or codePoint
+                        }
+                    }
+                    client.sendKeyPresses(keys, count)
+                    if (client.isAppleServer && index < trimmed.length) Thread.sleep(8)
+                }
+                if (index >= trimmed.length && rfb === client) {
+                    postForConnection(connection) { listener?.onTextSent() }
+                }
+            } catch (failure: IOException) {
+                postForConnection(connection) {
+                    listener?.onTextFailure("键入中断，草稿已保留：${humanize(failure)}")
+                }
+            }
+        }
+        if (!queued) listener?.onTextFailure("会话未连接，无法发送文本。")
+        return queued
+    }
+
+    fun sendText(text: String, listener: TextSendListener?): Boolean {
         if (text.isEmpty()) return false
         val client = rfb ?: return false
         if (text.all { it in ' '..'~' || it == '\n' || it == '\t' || it == '\r' }) {
-            return typeText(text)
+            return typeText(text, listener)
         }
         val ssh = transport as? SshTransport
         if (client.isAppleServer && ssh == null) {
-            onFailure("向这台 Mac 发送中文或表情需要启用 SSH 隧道。")
+            listener?.onTextFailure("向这台 Mac 发送中文或表情需要启用 SSH 隧道。")
             return false
         }
         val connection = connectionId
-        return submitInput { activeClient ->
+        val queued = submitInput { activeClient ->
             try {
                 if (activeClient.isAppleServer && ssh != null) {
                     ssh.copyTextToMac(text)
@@ -749,14 +772,19 @@ class SessionViewModel(
                     activeClient.sendClientCutText(text)
                     Thread.sleep(180)
                 }
-            } catch (_: IOException) {
-                postForConnection(connection) { onFailure("无法写入主机剪贴板。") }
-                return@submitInput
-            }
-            if (rfb === activeClient) {
+                if (rfb !== activeClient) return@submitInput
                 pressCombo(activeClient, 'v'.code, KeyModifiers(meta = true))
+                // The local write finished; distinguish it from the remote
+                // echo, which the next framebuffer update will confirm.
+                postForConnection(connection) { listener?.onTextSent() }
+            } catch (failure: IOException) {
+                postForConnection(connection) {
+                    listener?.onTextFailure("无法写入主机剪贴板，草稿已保留。")
+                }
             }
         }
+        if (!queued) listener?.onTextFailure("会话未连接，无法发送文本。")
+        return queued
     }
 
     /** Handles physical keyboard events; returns true when consumed. */

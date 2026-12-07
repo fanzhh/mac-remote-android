@@ -142,20 +142,26 @@ private class ViewTransform {
 
     val isZoomed: Boolean get() = zoom > 1f
 
-    fun viewport(bounds: IntSize, desktop: IntSize) = RemoteViewport(bounds, desktop, zoom, pan)
+    fun viewport(bounds: IntSize, desktop: IntSize, fitBounds: IntSize = bounds) =
+        RemoteViewport(bounds, desktop, zoom, pan, fitBounds)
+
+    fun followVerticalEdge(viewport: RemoteViewport, cursorY: Float, movement: Float, edge: Float) {
+        val adjustment = viewport.edgePanY(cursorY, movement, edge)
+        if (adjustment != 0f) pan = viewport.pan + Offset(0f, adjustment)
+    }
 
     fun reset() {
         zoom = 1f
         pan = Offset.Zero
     }
 
-    fun change(bounds: IntSize, desktop: IntSize, anchor: Offset, delta: Offset, factor: Float) {
-        val current = viewport(bounds, desktop)
+    fun change(bounds: IntSize, desktop: IntSize, anchor: Offset, delta: Offset, factor: Float, fitBounds: IntSize = bounds) {
+        val current = viewport(bounds, desktop, fitBounds)
         if (current.scale <= 0f) return
         val nextZoom = (zoom * factor).coerceIn(1f, 6f)
         val center = Offset(bounds.width / 2f, bounds.height / 2f)
         val nextPan = anchor - center + delta - (anchor - center - current.pan) * (nextZoom / zoom)
-        pan = RemoteViewport(bounds, desktop, nextZoom, nextPan).pan
+        pan = RemoteViewport(bounds, desktop, nextZoom, nextPan, fitBounds).pan
         zoom = nextZoom
     }
 }
@@ -165,9 +171,10 @@ internal class RemoteViewport(
     private val desktop: IntSize,
     zoom: Float,
     offset: Offset,
+    fitBounds: IntSize = bounds,
 ) {
-    val scale = if (desktop.width > 0 && desktop.height > 0) {
-        min(bounds.width.toFloat() / desktop.width, bounds.height.toFloat() / desktop.height) * zoom
+    val scale = if (desktop.width > 0 && desktop.height > 0 && bounds.width > 0 && bounds.height > 0) {
+        min(fitBounds.width.toFloat() / desktop.width, fitBounds.height.toFloat() / desktop.height) * zoom
     } else {
         0f
     }
@@ -177,6 +184,18 @@ internal class RemoteViewport(
     private val maxY = ((height - bounds.height) / 2f).coerceAtLeast(0f)
     val pan = Offset(offset.x.coerceIn(-maxX, maxX), offset.y.coerceIn(-maxY, maxY))
     val origin = Offset((bounds.width - width) / 2f, (bounds.height - height) / 2f) + pan
+
+    fun edgePanY(cursorY: Float, movement: Float, edge: Float): Float {
+        if (maxY == 0f) return 0f
+        val margin = edge.coerceAtMost(bounds.height / 3f)
+        val y = origin.y + cursorY * scale
+        val target = when {
+            movement < 0f && y < margin -> pan.y + margin - y
+            movement > 0f && y > bounds.height - margin -> pan.y + bounds.height - margin - y
+            else -> pan.y
+        }
+        return target.coerceIn(-maxY, maxY) - pan.y
+    }
 
     fun toRemote(position: Offset, clamp: Boolean = false): Offset? {
         if (scale <= 0f || position == Offset.Unspecified) return null
@@ -224,11 +243,13 @@ fun SessionScreen(
     var viewportSize by remember { mutableStateOf(IntSize.Zero) }
     var canvasSize by remember { mutableStateOf(IntSize.Zero) }
     val imeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
-    val targetResolution = manualResolution ?: viewportSize
+    val targetResolution = manualResolution ?: if (session.usesVirtualDisplay) {
+        virtualDisplaySize(viewportSize, 1f)
+    } else {
+        viewportSize
+    }
 
-    // Keep the pre-IME canvas size as the zoom/pan baseline so the desktop
-    // keeps its proportions while the keyboard is showing.
-    val layoutCanvasSize = if (imeVisible && canvasSize.height > 0) viewportSize else canvasSize
+    val layoutCanvasSize = if (imeVisible && viewportSize != IntSize.Zero) viewportSize else canvasSize
 
     LaunchedEffect(session.phase, session.viewOnly, inPip, targetResolution, resolutionRequest) {
         if (session.phase != SessionPhase.CONNECTED) {
@@ -315,6 +336,19 @@ fun SessionScreen(
         keyboardVisible = false
     }
 
+    /** Sends keep the draft editable until the host confirms the write. */
+    fun draftListener(draft: String) = object : SessionViewModel.TextSendListener {
+        override fun onTextSent() {
+            // Release only the accepted draft; anything typed on top of it stays.
+            inputText = inputText.removePrefix(draft)
+        }
+
+        override fun onTextFailure(message: String) {
+            if (inputText.isEmpty()) inputText = draft
+            Toast.makeText(context, message, Toast.LENGTH_LONG).show()
+        }
+    }
+
     LaunchedEffect(session.phase, session.viewOnly, inPip) {
         if (keyboardVisible && (session.phase != SessionPhase.CONNECTED || session.viewOnly || inPip)) {
             closeKeyboard()
@@ -344,7 +378,7 @@ fun SessionScreen(
         Modifier
             .fillMaxSize()
             .onSizeChanged { viewportSize = it }
-            .background(PageBackground),
+            .background(Color.Black),
     ) {
         Box(
             Modifier
@@ -364,6 +398,7 @@ fun SessionScreen(
                 layoutBounds = if (imeVisible) layoutCanvasSize else IntSize.Zero,
                 modifier = Modifier.fillMaxSize()
                     .imePadding()
+                    .clipToBounds()
                     .onSizeChanged { canvasSize = it }
                     .focusRequester(focusRequester)
                     .onPreviewKeyEvent { event -> session.handleHardwareKey(event.nativeKeyEvent) }
@@ -476,21 +511,22 @@ fun SessionScreen(
                             focusRequester = inputFocus,
                             onSend = {
                                 val draft = inputText
-                                val sent = session.sendText(draft) { message ->
-                                    if (inputText.isEmpty()) inputText = draft
-                                    Toast.makeText(context, message, Toast.LENGTH_LONG).show()
-                                }
-                                if (sent) {
-                                    keyboard?.hide()
-                                    focusManager.clearFocus()
-                                    inputText = ""
+                                if (draft.isNotEmpty()) {
+                                    val sent = session.sendText(draft, draftListener(draft))
+                                    if (sent) {
+                                        keyboard?.hide()
+                                        focusManager.clearFocus()
+                                    }
                                 }
                             },
                             onType = {
-                                if (session.typeText(inputText)) {
-                                    keyboard?.hide()
-                                    focusManager.clearFocus()
-                                    inputText = ""
+                                val draft = inputText
+                                if (draft.isNotEmpty()) {
+                                    val queued = session.typeText(draft, draftListener(draft))
+                                    if (queued) {
+                                        keyboard?.hide()
+                                        focusManager.clearFocus()
+                                    }
                                 }
                             },
                         )
@@ -573,11 +609,11 @@ fun SessionScreen(
                             }
                             PopupAction("放大", Icons.Rounded.ZoomIn) {
                                 transform.change(canvasSize, IntSize(session.remoteWidth, session.remoteHeight),
-                                    Offset(canvasSize.width / 2f, canvasSize.height / 2f), Offset.Zero, 1.35f)
+                                    Offset(canvasSize.width / 2f, canvasSize.height / 2f), Offset.Zero, 1.35f, layoutCanvasSize)
                             }
                             PopupAction("缩小", Icons.Rounded.ZoomOut) {
                                 transform.change(canvasSize, IntSize(session.remoteWidth, session.remoteHeight),
-                                    Offset(canvasSize.width / 2f, canvasSize.height / 2f), Offset.Zero, 1f / 1.35f)
+                                    Offset(canvasSize.width / 2f, canvasSize.height / 2f), Offset.Zero, 1f / 1.35f, layoutCanvasSize)
                             }
                         }
 
@@ -887,6 +923,25 @@ fun SessionScreen(
     }
 }
 
+private val VirtualResolutionScales = listOf(1f, 0.75f, 0.5f)
+
+private fun virtualDisplaySize(window: IntSize, scale: Float): IntSize {
+    if (window.width <= 0 || window.height <= 0) return IntSize.Zero
+    val minimum = maxOf(800f / window.width, 600f / window.height)
+    val maximum = minOf(3840f / window.width, 3840f / window.height)
+    if (minimum > maximum) return IntSize.Zero
+    val fit = (minOf(1f, maximum) * scale).coerceIn(minimum, maximum)
+    return IntSize((window.width * fit).roundToInt(), (window.height * fit).roundToInt())
+}
+
+private fun sameAspectModes(modes: List<SupportedDisplayMode>): List<SupportedDisplayMode> {
+    val current = modes.firstOrNull { it.current } ?: return emptyList()
+    return modes.filter { mode ->
+        val expectedWidth = mode.height.toDouble() * current.width / current.height
+        abs(mode.width - expectedWidth) <= 1.0
+    }
+}
+
 @Composable
 private fun DisplayResolutionDialog(
     session: SessionViewModel,
@@ -899,24 +954,16 @@ private fun DisplayResolutionDialog(
     val virtual = session.usesVirtualDisplay
     var modes by remember { mutableStateOf<List<SupportedDisplayMode>?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
-    // Fixed presets for the virtual display: proportional slices of the phone
-    // window, clamped to the protocol bounds — no free-form numeric input.
     val virtualPresets = remember(viewportSize) {
-        if (viewportSize.width <= 0 || viewportSize.height <= 0) {
-            emptyList()
-        } else {
-            listOf(1f, 0.75f, 0.5f).mapNotNull { scale ->
-                val w = (viewportSize.width * scale).toInt().coerceIn(800, 3840)
-                val h = (viewportSize.height * scale).toInt().coerceIn(600, 3840)
-                IntSize(w, h).takeIf { it.width >= 800 && it.height >= 600 }
-            }.distinctBy { it.width to it.height }
-        }
+        VirtualResolutionScales.map { virtualDisplaySize(viewportSize, it) }
+            .filter { it != IntSize.Zero }
+            .distinct()
     }
 
     LaunchedEffect(canResize, virtual) {
         if (!canResize || virtual) return@LaunchedEffect
         try {
-            modes = session.supportedDisplayModes()
+            modes = sameAspectModes(session.supportedDisplayModes())
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: Exception) {
@@ -952,6 +999,7 @@ private fun DisplayResolutionDialog(
                     }
                     error != null -> Text(error.orEmpty(), color = Danger)
                     modes == null -> Text("正在读取 Mac 支持的分辨率…")
+                    modes.orEmpty().size <= 1 -> Text("Mac 没有其他同宽高比的分辨率档位。")
                     else -> modes.orEmpty().forEach { mode ->
                         val size = IntSize(mode.width, mode.height)
                         PopupToggle(
@@ -997,11 +1045,12 @@ private fun RemoteCanvas(
     }
 
     Canvas(
-        modifier.pointerInput(mode, viewOnly, connected, desktop) {
+        modifier.pointerInput(mode, viewOnly, connected, desktop, layoutBounds) {
             if (!connected || desktop.width <= 0 || desktop.height <= 0) return@pointerInput
             val direct = mode == SessionMode.DIRECT
 
-            fun viewport() = transform.viewport(if (imeShrunk) layoutBounds else size, desktop)
+            fun fitBounds() = if (imeShrunk) layoutBounds else size
+            fun viewport() = transform.viewport(size, desktop, fitBounds())
 
             fun click(position: Offset, button: Int) {
                 if (viewOnly) return
@@ -1019,7 +1068,7 @@ private fun RemoteCanvas(
                 down.consume()
                 dismissControls()
                 val slop = viewConfiguration.touchSlop
-                val downRemote = transform.viewport(size, desktop).toRemote(down.position)
+                val downRemote = viewport().toRemote(down.position)
                 var lastRemote = downRemote ?: Offset.Zero
                 var dragging = false
                 var moved = false
@@ -1066,16 +1115,16 @@ private fun RemoteCanvas(
                                     else -> MultiTouch.SCROLL
                                 }
                                 if (multiTouch == MultiTouch.TRANSFORM && anchor != Offset.Unspecified) {
-                                    transform.change(size, desktop, anchor - (pendingPan - pan), pendingPan, pendingZoom)
+                                    transform.change(size, desktop, anchor - (pendingPan - pan), pendingPan, pendingZoom, fitBounds())
                                 }
                                 if (multiTouch == MultiTouch.SCROLL) {
-                                    val remote = transform.viewport(size, desktop).toRemote(multiOrigin)
+                                    val remote = viewport().toRemote(multiOrigin)
                                     session.scroll(pendingPan.y, remote?.x ?: session.cursorX, remote?.y ?: session.cursorY)
                                 }
                             } else if (multiTouch == MultiTouch.TRANSFORM && anchor != Offset.Unspecified) {
-                                transform.change(size, desktop, anchor, pan, zoom)
+                                transform.change(size, desktop, anchor, pan, zoom, fitBounds())
                             } else if (multiTouch == MultiTouch.SCROLL) {
-                                val remote = transform.viewport(size, desktop).toRemote(event.calculateCentroid())
+                                val remote = viewport().toRemote(event.calculateCentroid())
                                 session.scroll(pan.y, remote?.x ?: session.cursorX, remote?.y ?: session.cursorY)
                             }
                         } else if (multiOrigin == null) {
@@ -1085,17 +1134,18 @@ private fun RemoteCanvas(
                             moved = moved || travel.getDistance() > slop
                             if (moved) {
                                 when {
-                                    viewOnly -> transform.change(size, desktop, change.previousPosition, delta, 1f)
+                                    viewOnly -> transform.change(size, desktop, change.previousPosition, delta, 1f, fitBounds())
                                     !direct -> {
-                                        val display = transform.viewport(size, desktop)
+                                        val display = viewport()
                                         session.touchpadMove(delta.x, delta.y, display.width)
+                                        transform.followVerticalEdge(display, session.cursorY, delta.y, 32.dp.toPx())
                                     }
                                     downRemote != null -> {
                                         if (!dragging) {
                                             session.pointerDown(downRemote.x, downRemote.y, 1)
                                             dragging = true
                                         }
-                                        transform.viewport(size, desktop).toRemote(change.position, clamp = true)?.let {
+                                        viewport().toRemote(change.position, clamp = true)?.let {
                                             lastRemote = it
                                             session.pointerMove(it.x, it.y, 1)
                                         }
@@ -1118,12 +1168,12 @@ private fun RemoteCanvas(
             }
         },
     ) {
-        drawRect(PageBackground)
+        drawRect(Color.Black)
         session.frameTick
         val bitmap = session.bitmap ?: return@Canvas
-        val bounds = if (imeShrunk) layoutBounds else IntSize(size.width.roundToInt(), size.height.roundToInt())
+        val bounds = IntSize(size.width.roundToInt(), size.height.roundToInt())
         val bitmapSize = IntSize(bitmap.width, bitmap.height)
-        val display = transform.viewport(bounds, bitmapSize)
+        val display = transform.viewport(bounds, bitmapSize, if (imeShrunk) layoutBounds else bounds)
         if (display.scale <= 0f) return@Canvas
         synchronized(session.bitmapLock) {
             drawImage(
