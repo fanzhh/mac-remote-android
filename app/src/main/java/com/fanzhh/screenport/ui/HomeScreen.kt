@@ -1,8 +1,10 @@
 package com.fanzhh.screenport.ui
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -68,6 +70,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
@@ -89,6 +92,9 @@ fun HomeScreen(
     nearby: List<NearbyHost>,
     scanning: Boolean,
     discoveryError: String?,
+    hostStatus: Map<String, Boolean>,
+    probing: Boolean,
+    onRefresh: () -> Unit,
     onToggleScan: (Boolean) -> Unit,
     onConnect: (HostProfile, Boolean) -> Unit,
     onEdit: (HostProfile) -> Unit,
@@ -136,7 +142,7 @@ fun HomeScreen(
                     bottom = 110.dp,
                 ),
             ) {
-                item { HomeHeader(onSettings = { settingsOpen = true }) }
+                item { HomeHeader(onSettings = { settingsOpen = true }, onRefresh = onRefresh, probing = probing) }
                 item { Spacer(Modifier.height(18.dp)) }
 
                 item {
@@ -152,6 +158,8 @@ fun HomeScreen(
                     items(hosts, key = { it.id }) { host ->
                         HostCard(
                             host = host,
+                            status = hostStatus[host.id],
+                            checking = probing && hostStatus.isEmpty(),
                             onOpen = { requestConnect(host) },
                             onEdit = { onEdit(host) },
                             onDelete = { deleteHost = host },
@@ -238,7 +246,7 @@ fun HomeScreen(
 }
 
 @Composable
-private fun HomeHeader(onSettings: () -> Unit) {
+private fun HomeHeader(onSettings: () -> Unit, onRefresh: () -> Unit, probing: Boolean) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         BrandMark(46)
         Spacer(Modifier.width(13.dp))
@@ -248,6 +256,17 @@ private fun HomeHeader(onSettings: () -> Unit) {
             color = TextPrimary,
             modifier = Modifier.weight(1f),
         )
+        IconButton(onClick = onRefresh) {
+            if (probing) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(18.dp),
+                    strokeWidth = 2.dp,
+                    color = Accent,
+                )
+            } else {
+                Icon(Icons.Rounded.Refresh, contentDescription = "刷新状态", tint = TextSecondary)
+            }
+        }
         IconButton(onClick = onSettings) {
             Icon(Icons.Rounded.Settings, contentDescription = "设置", tint = TextSecondary)
         }
@@ -442,21 +461,29 @@ private fun EmptyHostsPanel(onAdd: () -> Unit, onScan: () -> Unit) {
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun HostCard(
     host: HostProfile,
+    status: Boolean?,
+    checking: Boolean,
     onOpen: () -> Unit,
     onEdit: () -> Unit,
     onDelete: () -> Unit,
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
+    val offline = status == false
     Row(
         Modifier
             .fillMaxWidth()
+            .alpha(if (offline) 0.55f else 1f)
             .clip(RoundedCornerShape(19.dp))
             .background(Panel)
             .border(1.dp, PanelBorder, RoundedCornerShape(19.dp))
-            .clickable(onClick = onOpen)
+            .combinedClickable(
+                onClick = { if (!offline) onOpen() },
+                onLongClick = onEdit,
+            )
             .padding(horizontal = 14.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -499,6 +526,13 @@ private fun HostCard(
             )
             Spacer(Modifier.height(7.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                when (status) {
+                    true -> SmallPill("在线", color = Success, background = SuccessSoft)
+                    false -> SmallPill("离线", color = TextTertiary, background = PanelSoft)
+                    null -> if (checking) {
+                        SmallPill("检测中", color = TextTertiary, background = PanelSoft)
+                    }
+                }
                 SmallPill(authLabel(host.authMode), color = TextSecondary)
                 if (host.sshEnabled) {
                     SmallPill("SSH", color = Success, background = SuccessSoft)

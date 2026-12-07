@@ -44,6 +44,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -56,6 +57,8 @@ import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.FitScreen
 import androidx.compose.material.icons.rounded.Keyboard
 import androidx.compose.material.icons.rounded.KeyboardHide
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.DragIndicator
@@ -100,12 +103,14 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.asImageBitmap
@@ -120,6 +125,7 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
@@ -251,10 +257,10 @@ fun SessionScreen(
     val transform = remember { ViewTransform() }
     var mode by rememberSaveable { mutableStateOf(SessionMode.DIRECT) }
     var keyboardVisible by remember { mutableStateOf(false) }
-    var controlKeysVisible by remember { mutableStateOf(false) }
+    var dockCollapsed by remember { mutableStateOf(false) }
     var shortcutsVisible by remember { mutableStateOf(false) }
     var editor by rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue()) }
-    var automaticText by rememberSaveable { mutableStateOf(true) }
+    var holdDraft by rememberSaveable { mutableStateOf(false) }
     var writingText by remember { mutableStateOf(false) }
     var textFeedback by rememberSaveable { mutableStateOf<String?>(null) }
     val keyboard = LocalSoftwareKeyboardController.current
@@ -262,19 +268,19 @@ fun SessionScreen(
     var exitConfirmVisible by remember { mutableStateOf(false) }
     var railPopup by remember { mutableStateOf<String?>(null) }
     var railExpanded by remember { mutableStateOf(false) }
-    var kbOffset by remember { mutableStateOf(Offset.Zero) }
-    var kbPanelSize by remember { mutableStateOf(IntSize.Zero) }
-    var kbAvailableSize by remember { mutableStateOf(IntSize.Zero) }
-    var kbOpacity by rememberSaveable { mutableFloatStateOf(0.72f) }
-    var kbSettingsVisible by remember { mutableStateOf(false) }
+    var dockSize by remember { mutableStateOf(IntSize.Zero) }
     var sticky by remember { mutableStateOf(KeyModifiers()) }
+    // Snapshot of the last pointed position, taken when the IME opens.
+    var imeAnchor by remember { mutableStateOf<Offset?>(null) }
     val inPip = SessionWindowState.inPip
     var resolutionDialogVisible by remember { mutableStateOf(false) }
     var manualResolution by rememberSaveable { mutableStateOf<String?>(null) }
     var lastResolutionTarget by remember { mutableStateOf<IntSize?>(null) }
     var viewportSize by remember { mutableStateOf(IntSize.Zero) }
     var canvasSize by remember { mutableStateOf(IntSize.Zero) }
-    val imeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+    val density = LocalDensity.current
+    val imeBottom = WindowInsets.ime.getBottom(density)
+    val imeVisible = imeBottom > 0
     val resolutions = remember(viewportSize, session.usesVirtualDisplay) {
         if (session.usesVirtualDisplay) virtualResolutions(viewportSize) else emptyList()
     }
@@ -284,7 +290,12 @@ fun SessionScreen(
         if (it < 0) distinctResolutions.lastIndex else it.coerceAtMost(distinctResolutions.lastIndex)
     }
     val targetResolution = manualSize ?: distinctResolutions.getOrNull(automaticIndex)?.size
-    val layoutCanvasSize = if (imeVisible && viewportSize != IntSize.Zero) viewportSize else canvasSize
+    val imeGap = with(density) { 8.dp.roundToPx() }
+    val imeObscuredBottom = if (keyboardVisible && imeVisible) {
+        imeBottom + dockSize.height + imeGap
+    } else {
+        0
+    }
 
     LaunchedEffect(session, distinctResolutions, manualResolution, inPip) {
         session.configureAutomaticResolution(if (manualResolution == null && !inPip) distinctResolutions.size else 0)
@@ -367,8 +378,7 @@ fun SessionScreen(
     }
 
     fun closeKeyboard() {
-        if (automaticText && editor.composition != null) {
-            automaticText = false
+        if (editor.composition != null) {
             editor = editor.copy(composition = null)
         }
         keyboard?.hide()
@@ -376,54 +386,53 @@ fun SessionScreen(
         keyboardVisible = false
     }
 
-    fun sendEditorText(typeOnly: Boolean = false) {
+    fun sendEditorText() {
         if (writingText || editor.text.isEmpty() || editor.composition != null) return
         // Keep the submitted prefix separate from new edits while it is being written.
         var end = editor.text.length.coerceAtMost(4000)
         if (end < editor.text.length && Character.isHighSurrogate(editor.text[end - 1])) end--
         val submitted = editor.text.substring(0, end)
         val remainder = editor.text.substring(end)
-        val dispatchedAutomatically = automaticText
-        if (dispatchedAutomatically) editor = TextFieldValue(remainder, TextRange(remainder.length))
+        val wasHeld = holdDraft
+        editor = TextFieldValue(remainder, TextRange(remainder.length))
         writingText = true
         textFeedback = null
-        session.sendText(submitted, typeOnly) { error ->
+        session.sendText(submitted, typeOnly = false) { error ->
             writingText = false
             if (error != null) {
-                if (dispatchedAutomatically) {
-                    val restored = submitted + editor.text
-                    editor = TextFieldValue(restored, TextRange(restored.length))
-                    automaticText = false
-                }
+                val restored = submitted + editor.text
+                editor = TextFieldValue(restored, TextRange(restored.length))
+                holdDraft = true
                 textFeedback = error
-            } else if (!dispatchedAutomatically) {
-                editor = TextFieldValue(remainder, TextRange(remainder.length))
+            } else if (wasHeld) {
                 textFeedback = "已写入连接，请查看远端画面。"
-                keyboard?.hide()
-                focusManager.clearFocus()
             }
         }
     }
 
     val hasCommittedText = editor.text.isNotEmpty() && editor.composition == null
-    LaunchedEffect(automaticText, hasCommittedText, writingText, session.phase, session.viewOnly) {
-        if (!automaticText || !hasCommittedText || writingText || session.phase != SessionPhase.CONNECTED ||
-            session.viewOnly
+    LaunchedEffect(hasCommittedText, writingText, session.phase, session.viewOnly, holdDraft) {
+        if (!hasCommittedText || writingText || session.phase != SessionPhase.CONNECTED ||
+            session.viewOnly || holdDraft
         ) return@LaunchedEffect
-        // Collect nearby commits into a single write, including one SSH paste for a burst of Chinese text.
+        // Collect nearby commits into a single write, including one paste for a burst of Chinese text.
         delay(160)
-        if (automaticText && session.phase == SessionPhase.CONNECTED && !session.viewOnly) sendEditorText()
+        if (session.phase == SessionPhase.CONNECTED && !session.viewOnly && !holdDraft) sendEditorText()
     }
 
     LaunchedEffect(session.phase, session.viewOnly, inPip) {
-        if (session.phase == SessionPhase.ERROR && automaticText && editor.text.isNotEmpty()) {
-            automaticText = false
+        if (session.phase == SessionPhase.ERROR && editor.text.isNotEmpty()) {
             editor = editor.copy(composition = null)
+            holdDraft = true
             textFeedback = "连接已断开，草稿已保留。"
         }
         if (keyboardVisible && (session.phase != SessionPhase.CONNECTED || session.viewOnly || inPip)) {
             closeKeyboard()
         }
+    }
+
+    LaunchedEffect(keyboardVisible) {
+        imeAnchor = if (keyboardVisible) Offset(session.cursorX, session.cursorY) else null
     }
 
     BackHandler {
@@ -466,14 +475,9 @@ fun SessionScreen(
                     railExpanded = false
                     if (!imeVisible) focusRequester.requestFocus()
                 },
-                layoutBounds = if (imeVisible) layoutCanvasSize else IntSize.Zero,
-                verticalShift = if (imeVisible) {
-                    WindowInsets.ime.getBottom(LocalDensity.current) + kbPanelSize.height + with(LocalDensity.current) {
-                        8.dp.roundToPx()
-                    }
-                } else {
-                    0
-                },
+                imeAnchor = if (keyboardVisible && imeVisible) imeAnchor else null,
+                imeObscuredBottom = imeObscuredBottom,
+                canvasBounds = canvasSize,
                 modifier = Modifier.fillMaxSize()
                     .clipToBounds()
                     .onSizeChanged { canvasSize = it }
@@ -498,121 +502,61 @@ fun SessionScreen(
             if (!inPip && keyboardVisible && !session.viewOnly && session.phase == SessionPhase.CONNECTED) {
                 val inputFocus = remember { FocusRequester() }
                 LaunchedEffect(Unit) {
-                    inputFocus.requestFocus()
+                    runCatching { inputFocus.requestFocus() }
                     withFrameNanos { }
                     keyboard?.show()
                 }
-                val maxUp = (kbAvailableSize.height - kbPanelSize.height).coerceAtLeast(0).toFloat()
-                val maxAcross = (kbAvailableSize.width - kbPanelSize.width).coerceAtLeast(0) / 2f
-                Box(
-                    Modifier.matchParentSize()
-                        .windowInsetsPadding(WindowInsets.safeDrawing)
-                        .onSizeChanged { kbAvailableSize = it },
+                // Hidden editor: the system IME talks to it directly and nothing is drawn.
+                BasicTextField(
+                    value = editor,
+                    onValueChange = { value ->
+                        editor = value
+                        textFeedback = null
+                    },
+                    modifier = Modifier
+                        .size(1.dp)
+                        .alpha(0f)
+                        .focusRequester(inputFocus),
+                    textStyle = TextStyle(color = Color.Transparent),
+                    cursorBrush = SolidColor(Color.Transparent),
+                    keyboardOptions = KeyboardOptions(
+                        autoCorrectEnabled = false,
+                        imeAction = ImeAction.Send,
+                    ),
+                    keyboardActions = KeyboardActions(
+                        onSend = { if (!writingText && !holdDraft) sendEditorText() },
+                    ),
+                )
+                Column(
+                    Modifier
+                        .align(Alignment.BottomCenter)
+                        .offset { IntOffset(0, -imeBottom) }
+                        .fillMaxWidth()
+                        .onSizeChanged { dockSize = it }
+                        .padding(horizontal = 8.dp, vertical = 6.dp),
                 ) {
-                    Column(
-                        Modifier
-                            .align(Alignment.BottomCenter)
-                            .padding(4.dp)
-                            .widthIn(max = 380.dp)
-                            .fillMaxWidth(0.87f)
-                            .offset {
-                                IntOffset(
-                                    kbOffset.x.coerceIn(-maxAcross, maxAcross).roundToInt(),
-                                    kbOffset.y.coerceIn(-maxUp, 0f).roundToInt(),
-                                )
-                            }
-                            .onSizeChanged { kbPanelSize = it }
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(Panel.copy(alpha = kbOpacity))
-                            .border(1.dp, PanelBorder.copy(alpha = 0.65f), RoundedCornerShape(16.dp))
-                            .padding(horizontal = 8.dp, vertical = 2.dp),
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Box(
-                                Modifier
-                                    .weight(1f)
-                                    .height(38.dp)
-                                    .pointerInput(maxAcross, maxUp) {
-                                        detectDragGestures { change, drag ->
-                                            change.consume()
-                                            val currentX = kbOffset.x.coerceIn(-maxAcross, maxAcross)
-                                            val currentY = kbOffset.y.coerceIn(-maxUp, 0f)
-                                            kbOffset = Offset(
-                                                (currentX + drag.x).coerceIn(-maxAcross, maxAcross),
-                                                (currentY + drag.y).coerceIn(-maxUp, 0f),
-                                            )
-                                        }
-                                    },
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Icon(
-                                    Icons.Rounded.DragIndicator,
-                                    contentDescription = "拖动调整位置",
-                                    tint = TextTertiary,
-                                    modifier = Modifier.size(18.dp),
-                                )
-                            }
-                            TextButton(onClick = {
-                                controlKeysVisible = !controlKeysVisible
-                                if (controlKeysVisible) {
-                                    keyboard?.hide()
-                                    focusManager.clearFocus()
-                                }
-                            }) {
-                                Text(if (controlKeysVisible) "收起控制键" else "控制键")
-                            }
-                            IconButton(
-                                onClick = { kbSettingsVisible = !kbSettingsVisible },
-                                modifier = Modifier.size(38.dp),
-                            ) {
-                                Icon(Icons.Rounded.Tune, contentDescription = "键盘透明度", tint = TextSecondary)
-                            }
-                            IconButton(onClick = { closeKeyboard() }, modifier = Modifier.size(38.dp)) {
-                                Icon(Icons.Rounded.KeyboardHide, contentDescription = "收起键盘", tint = TextSecondary)
-                            }
-                        }
-                        if (kbSettingsVisible) {
-                            Slider(
-                                modifier = Modifier.semantics { contentDescription = "面板不透明度" },
-                                value = kbOpacity,
-                                onValueChange = { kbOpacity = it },
-                                valueRange = 0.28f..1f,
-                            )
-                        }
-                        if (controlKeysVisible && !imeVisible) {
-                            KeyboardPanel(
-                                sticky = sticky,
-                                onToggleCtrl = { sticky = sticky.copy(ctrl = !sticky.ctrl) },
-                                onToggleAlt = { sticky = sticky.copy(alt = !sticky.alt) },
-                                onToggleMeta = { sticky = sticky.copy(meta = !sticky.meta) },
-                                onToggleShift = { sticky = sticky.copy(shift = !sticky.shift) },
-                                onKey = { session.tapKey(it, sticky) },
-                                onText = {
-                                    inputFocus.requestFocus()
-                                    keyboard?.show()
-                                },
-                                onShortcuts = { shortcutsVisible = true },
-                            )
-                        }
-                        RemoteTextInput(
-                            value = editor,
-                            automatic = automaticText,
-                            writing = writingText,
-                            feedback = textFeedback,
-                            onValueChange = {
-                                if (automaticText || !writingText) editor = it
-                            },
-                            onChangeMode = {
-                                automaticText = !automaticText
-                                if (!automaticText) editor = editor.copy(composition = null)
-                                textFeedback = null
-                            },
-                            showTypeAction = !imeVisible,
-                            focusRequester = inputFocus,
-                            onSend = { sendEditorText() },
-                            onType = { sendEditorText(typeOnly = true) },
-                        )
-                    }
+                    ImeKeyDock(
+                        sticky = sticky,
+                        holdDraft = holdDraft,
+                        writing = writingText,
+                        feedback = textFeedback,
+                        draftLength = editor.text.length,
+                        collapsed = dockCollapsed,
+                        onToggleCtrl = { sticky = sticky.copy(ctrl = !sticky.ctrl) },
+                        onToggleAlt = { sticky = sticky.copy(alt = !sticky.alt) },
+                        onToggleMeta = { sticky = sticky.copy(meta = !sticky.meta) },
+                        onToggleShift = { sticky = sticky.copy(shift = !sticky.shift) },
+                        onKey = { session.tapKey(it, sticky) },
+                        onToggleHold = {
+                            holdDraft = !holdDraft
+                            if (!holdDraft) textFeedback = null
+                        },
+                        onSend = { sendEditorText() },
+                        onShortcuts = { shortcutsVisible = true },
+                        onCollapse = { dockCollapsed = true },
+                        onExpand = { dockCollapsed = false },
+                        onClose = { closeKeyboard() },
+                    )
                 }
             }
 
@@ -691,11 +635,11 @@ fun SessionScreen(
                             }
                             PopupAction("放大", Icons.Rounded.ZoomIn) {
                                 transform.change(canvasSize, IntSize(session.remoteWidth, session.remoteHeight),
-                                    Offset(canvasSize.width / 2f, canvasSize.height / 2f), Offset.Zero, 1.35f, layoutCanvasSize)
+                                    Offset(canvasSize.width / 2f, canvasSize.height / 2f), Offset.Zero, 1.35f, canvasSize)
                             }
                             PopupAction("缩小", Icons.Rounded.ZoomOut) {
                                 transform.change(canvasSize, IntSize(session.remoteWidth, session.remoteHeight),
-                                    Offset(canvasSize.width / 2f, canvasSize.height / 2f), Offset.Zero, 1f / 1.35f, layoutCanvasSize)
+                                    Offset(canvasSize.width / 2f, canvasSize.height / 2f), Offset.Zero, 1f / 1.35f, canvasSize)
                             }
                         }
 
@@ -865,7 +809,7 @@ fun SessionScreen(
                                     if (keyboardVisible) {
                                         closeKeyboard()
                                     } else {
-                                        controlKeysVisible = false
+                                        dockCollapsed = false
                                         keyboardVisible = true
                                     }
                                 }
@@ -1064,25 +1008,38 @@ private fun RemoteCanvas(
     viewOnly: Boolean,
     transform: ViewTransform,
     onGestureStart: () -> Unit,
-    layoutBounds: IntSize,
-    verticalShift: Int = 0,
+    imeAnchor: Offset?,
+    imeObscuredBottom: Int,
+    canvasBounds: IntSize,
     modifier: Modifier = Modifier,
 ) {
     val connected = session.phase == SessionPhase.CONNECTED
     val desktop = IntSize(session.remoteWidth, session.remoteHeight)
     val dismissControls by rememberUpdatedState(onGestureStart)
     val click = session.lastPointerClick
-    // Kept from the old IME layout: the keyboard no longer shrinks the picture;
-    // it shifts the unchanged-scale image up so the Mac's bottom stays visible.
-    val imeShrunk = layoutBounds != IntSize.Zero && layoutBounds.height > 0
-    val imeShift = if (imeShrunk && verticalShift > 0) Offset(0f, -verticalShift.toFloat()) else Offset.Zero
+    // With the IME open the picture keeps its scale and is translated so the
+    // last pointed position sits in the centre of the area above the keyboard.
+    val baseViewport = if (canvasBounds.width > 0 && canvasBounds.height > 0) {
+        transform.viewport(canvasBounds, desktop, canvasBounds)
+    } else {
+        null
+    }
+    val imeShift = if (imeAnchor != null && imeObscuredBottom > 0 &&
+        baseViewport != null && baseViewport.scale > 0f
+    ) {
+        val visibleHeight = (canvasBounds.height - imeObscuredBottom).coerceAtLeast(1)
+        val target = Offset(canvasBounds.width / 2f, visibleHeight / 2f)
+        target - (baseViewport.origin + imeAnchor * baseViewport.scale)
+    } else {
+        Offset.Zero
+    }
     val clickProgress = remember(click) { Animatable(0f) }
     LaunchedEffect(click) {
         if (click != null) clickProgress.animateTo(1f, tween(durationMillis = 440))
     }
 
     Canvas(
-        modifier.pointerInput(mode, viewOnly, connected, desktop, layoutBounds, imeShift) {
+        modifier.pointerInput(mode, viewOnly, connected, desktop, imeShift) {
             if (!connected || desktop.width <= 0 || desktop.height <= 0) return@pointerInput
             val direct = mode == SessionMode.DIRECT
 
@@ -1381,91 +1338,6 @@ private fun BarButton(
 }
 
 @Composable
-private fun KeyboardPanel(
-    sticky: KeyModifiers,
-    onToggleCtrl: () -> Unit,
-    onToggleAlt: () -> Unit,
-    onToggleMeta: () -> Unit,
-    onToggleShift: () -> Unit,
-    onKey: (Int) -> Unit,
-    onText: () -> Unit,
-    onShortcuts: () -> Unit,
-) {
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(20.dp))
-            .padding(vertical = 4.dp),
-    ) {
-        Row(
-            Modifier.horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            ModifierKey("⌃ Ctrl", sticky.ctrl, onToggleCtrl)
-            ModifierKey("⌥ Opt", sticky.alt, onToggleAlt)
-            ModifierKey("⌘ Cmd", sticky.meta, onToggleMeta)
-            ModifierKey("⇧ Shift", sticky.shift, onToggleShift)
-        }
-        Spacer(Modifier.height(8.dp))
-        Row(
-            Modifier.horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            KeyCap("Esc", X11Keys.ESCAPE, onKey)
-            KeyCap("Tab", X11Keys.TAB, onKey)
-            KeyCap("←", X11Keys.LEFT, onKey)
-            KeyCap("↑", X11Keys.UP, onKey)
-            KeyCap("↓", X11Keys.DOWN, onKey)
-            KeyCap("→", X11Keys.RIGHT, onKey)
-            KeyCap("⌫", X11Keys.BACKSPACE, onKey)
-            KeyCap("⏎", X11Keys.RETURN, onKey)
-        }
-        Spacer(Modifier.height(6.dp))
-        Row(
-            Modifier.horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            listOf(
-                "F1" to X11Keys.F1,
-                "F2" to X11Keys.F2,
-                "F3" to X11Keys.F3,
-                "F4" to X11Keys.F4,
-                "F5" to X11Keys.F5,
-                "F6" to X11Keys.F6,
-                "F7" to X11Keys.F7,
-                "F8" to X11Keys.F8,
-                "F9" to X11Keys.F9,
-                "F10" to X11Keys.F10,
-                "F11" to X11Keys.F11,
-                "F12" to X11Keys.F12,
-            ).forEach { (label, keysym) -> KeyCap(label, keysym, onKey) }
-        }
-        Spacer(Modifier.height(8.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(
-                onClick = onText,
-                modifier = Modifier.weight(1f),
-                shape = RoundedCornerShape(12.dp),
-            ) {
-                Icon(Icons.Rounded.TextFields, null, Modifier.size(16.dp))
-                Spacer(Modifier.width(6.dp))
-                Text("输入文字")
-            }
-            OutlinedButton(
-                onClick = onShortcuts,
-                modifier = Modifier.weight(1f),
-                shape = RoundedCornerShape(12.dp),
-            ) {
-                Icon(Icons.Rounded.Keyboard, null, Modifier.size(16.dp))
-                Spacer(Modifier.width(6.dp))
-                Text("快捷键")
-            }
-        }
-    }
-}
-
-@Composable
 private fun ModifierKey(label: String, active: Boolean, onClick: () -> Unit) {
     Box(
         Modifier
@@ -1498,6 +1370,118 @@ private fun KeyCap(label: String, keysym: Int, onKey: (Int) -> Unit) {
             style = MaterialTheme.typography.labelMedium,
             color = TextPrimary,
         )
+    }
+}
+
+@Composable
+private fun ImeKeyDock(
+    sticky: KeyModifiers,
+    holdDraft: Boolean,
+    writing: Boolean,
+    feedback: String?,
+    draftLength: Int,
+    collapsed: Boolean,
+    onToggleCtrl: () -> Unit,
+    onToggleAlt: () -> Unit,
+    onToggleMeta: () -> Unit,
+    onToggleShift: () -> Unit,
+    onKey: (Int) -> Unit,
+    onToggleHold: () -> Unit,
+    onSend: () -> Unit,
+    onShortcuts: () -> Unit,
+    onCollapse: () -> Unit,
+    onExpand: () -> Unit,
+    onClose: () -> Unit,
+) {
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(Panel.copy(alpha = 0.92f))
+            .border(1.dp, PanelBorder.copy(alpha = 0.7f), RoundedCornerShape(16.dp))
+            .padding(horizontal = 6.dp, vertical = 4.dp),
+    ) {
+        if (collapsed) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = onExpand, modifier = Modifier.size(34.dp)) {
+                    Icon(Icons.Rounded.KeyboardArrowUp, contentDescription = "展开控制键", tint = TextSecondary)
+                }
+                Text(
+                    "控制键",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = TextTertiary,
+                    modifier = Modifier.weight(1f),
+                )
+                IconButton(onClick = onClose, modifier = Modifier.size(34.dp)) {
+                    Icon(Icons.Rounded.KeyboardHide, contentDescription = "收起键盘", tint = TextSecondary)
+                }
+            }
+        } else {
+            Row(
+                Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                IconButton(onClick = onCollapse, modifier = Modifier.size(34.dp)) {
+                    Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = "收起控制键", tint = TextSecondary)
+                }
+                KeyCap("Esc", X11Keys.ESCAPE, onKey)
+                KeyCap("Tab", X11Keys.TAB, onKey)
+                KeyCap("←", X11Keys.LEFT, onKey)
+                KeyCap("↑", X11Keys.UP, onKey)
+                KeyCap("↓", X11Keys.DOWN, onKey)
+                KeyCap("→", X11Keys.RIGHT, onKey)
+                KeyCap("⌫", X11Keys.BACKSPACE, onKey)
+                KeyCap("Del", X11Keys.DELETE, onKey)
+                KeyCap("⏎", X11Keys.RETURN, onKey)
+                TextButton(onClick = onShortcuts) {
+                    Text("快捷键", style = MaterialTheme.typography.labelSmall)
+                }
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                ModifierKey("⌃", sticky.ctrl, onToggleCtrl)
+                Spacer(Modifier.width(4.dp))
+                ModifierKey("⌥", sticky.alt, onToggleAlt)
+                Spacer(Modifier.width(4.dp))
+                ModifierKey("⌘", sticky.meta, onToggleMeta)
+                Spacer(Modifier.width(4.dp))
+                ModifierKey("⇧", sticky.shift, onToggleShift)
+                TextButton(onClick = onToggleHold) {
+                    Text(if (holdDraft) "即时" else "暂存", style = MaterialTheme.typography.labelSmall)
+                }
+                if (holdDraft && draftLength > 0) {
+                    Text(
+                        "草稿 $draftLength 字",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = TextTertiary,
+                        maxLines = 1,
+                    )
+                }
+                val status = when {
+                    writing -> "正在写入连接…"
+                    feedback != null -> feedback
+                    else -> null
+                }
+                if (status != null) {
+                    Text(
+                        status,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = TextSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f).padding(horizontal = 4.dp),
+                    )
+                } else {
+                    Spacer(Modifier.weight(1f))
+                }
+                TextButton(onClick = onSend, enabled = !writing && draftLength > 0) {
+                    Text("发送")
+                }
+                IconButton(onClick = onClose, modifier = Modifier.size(34.dp)) {
+                    Icon(Icons.Rounded.KeyboardHide, contentDescription = "收起键盘", tint = TextSecondary)
+                }
+            }
+        }
     }
 }
 
@@ -1623,66 +1607,6 @@ private fun ErrorOverlay(session: SessionViewModel, hasTextDraft: Boolean, onRet
 // ---------------------------------------------------------------------------
 // Text input and shortcuts
 // ---------------------------------------------------------------------------
-
-@Composable
-private fun RemoteTextInput(
-    value: TextFieldValue,
-    automatic: Boolean,
-    writing: Boolean,
-    feedback: String?,
-    onValueChange: (TextFieldValue) -> Unit,
-    onChangeMode: () -> Unit,
-    showTypeAction: Boolean,
-    focusRequester: FocusRequester,
-    onSend: () -> Unit,
-    onType: () -> Unit,
-) {
-    Row(
-        Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        OutlinedTextField(
-            value = value,
-            onValueChange = onValueChange,
-            modifier = Modifier.weight(1f).focusRequester(focusRequester),
-            placeholder = { Text(if (automatic) "输入即发送" else "输入并发送到 Mac", color = TextTertiary) },
-            singleLine = true,
-            readOnly = !automatic && writing,
-            keyboardOptions = KeyboardOptions(autoCorrectEnabled = !automatic, imeAction = ImeAction.Send),
-            keyboardActions = KeyboardActions(onSend = { if (!automatic) onSend() }),
-            colors = OutlinedTextFieldDefaults.colors(
-                focusedTextColor = TextPrimary,
-                unfocusedTextColor = TextPrimary,
-                focusedBorderColor = Accent,
-                unfocusedBorderColor = PanelBorder,
-                cursorColor = Accent,
-            ),
-        )
-        if (!automatic) {
-            TextButton(onClick = onSend, enabled = !writing && value.text.isNotEmpty() && value.composition == null) {
-                Text("发送")
-            }
-        }
-    }
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        TextButton(onClick = onChangeMode, enabled = !writing && (automatic || value.text.isEmpty())) {
-            Text(if (automatic) "改为手动" else "开启即时输入")
-        }
-        if (automatic && writing) {
-            Text("正在写入连接…", color = TextSecondary, style = MaterialTheme.typography.labelSmall)
-        }
-        if (!automatic && showTypeAction && value.text.isNotEmpty()) {
-            TextButton(onClick = onType, enabled = !writing && value.composition == null) { Text("逐字键入") }
-        }
-    }
-    if (!automatic && (writing || feedback != null)) {
-        Text(
-            if (writing) "正在写入连接…" else feedback.orEmpty(),
-            color = TextSecondary,
-            style = MaterialTheme.typography.labelSmall,
-        )
-    }
-}
 
 private data class ShortcutItem(
     val label: String,

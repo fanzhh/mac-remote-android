@@ -17,6 +17,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.unit.IntSize
 import com.fanzhh.screenport.data.AppSettings
+import com.fanzhh.screenport.data.ChinesePasteChannel
 import com.fanzhh.screenport.data.HostProfile
 import com.fanzhh.screenport.data.ProfileStore
 import com.fanzhh.screenport.net.createTransport
@@ -835,15 +836,24 @@ class SessionViewModel(
         }
         val useKeys = typeOnly || text.all { it in ' '..'~' || it == '\n' || it == '\t' || it == '\r' }
         val ssh = transport as? SshTransport
-        if (!useKeys && client.isAppleServer && ssh == null) {
-            onComplete("向这台 Mac 粘贴中文或表情需要启用 SSH 隧道。")
+        // Apple screen sharing defaults to the SSH clipboard; the RFB channel is
+        // the experimental path that pastes over the existing screen-sharing socket.
+        val chineseViaSsh = !useKeys && client.isAppleServer &&
+            profile.chinesePasteChannel == ChinesePasteChannel.SSH
+        if (chineseViaSsh && ssh == null) {
+            onComplete("向这台 Mac 粘贴中文或表情需要启用 SSH 隧道，或在电脑设置中改用 RFB 剪贴板（实验）。")
             return
+        }
+        val channel = when {
+            useKeys -> "keys"
+            chineseViaSsh -> "SSH"
+            else -> "RFB"
         }
         val write = TextWrite(onComplete)
         pendingText = write
         val connection = connectionId
         val queuedAt = System.nanoTime()
-        recordDiagnostic("文本提交 len=${text.length} keys=$useKeys")
+        recordDiagnostic("文本提交 len=${text.length} channel=$channel")
         if (!submitInput { active ->
             val started = System.nanoTime()
             var error: String? = null
@@ -851,7 +861,7 @@ class SessionViewModel(
                 if (useKeys) {
                     writeTextKeys(active, text)
                 } else {
-                    if (active.isAppleServer) {
+                    if (chineseViaSsh) {
                         val sshStarted = System.nanoTime()
                         recordDiagnostic("SSH 剪贴板开始 len=${text.length}")
                         try {
@@ -865,8 +875,18 @@ class SessionViewModel(
                             return@submitInput
                         }
                     } else {
-                        active.sendClientCutText(text)
-                        Thread.sleep(180)
+                        val rfbStarted = System.nanoTime()
+                        recordDiagnostic("RFB 剪贴板开始 len=${text.length}")
+                        try {
+                            active.sendClientCutText(text)
+                            Thread.sleep(180)
+                        } catch (failure: IOException) {
+                            recordDiagnostic(
+                                "RFB 剪贴板失败 ${(System.nanoTime() - rfbStarted) / 1_000_000}ms: ${failure.message}",
+                            )
+                            throw failure
+                        }
+                        recordDiagnostic("RFB 剪贴板完成 ${(System.nanoTime() - rfbStarted) / 1_000_000}ms")
                     }
                     if (rfb !== active) throw EOFException()
                     pressCombo(active, 'v'.code, KeyModifiers(meta = true))

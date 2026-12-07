@@ -122,16 +122,127 @@ def red_rows(frame, x):
     return rows
 
 
-def verify_ime_shift():
-    panel = find("输入即发送")
-    assert panel is not None, "Text panel is missing while the IME is open"
-    bounds = list(map(int, re.findall(r"\d+", panel.get("bounds"))))
-    left, top = bounds[0], bounds[1]
-    column = max(2, left - 20)
-    rows = red_rows(screenshot(), column)
-    assert rows, "The Mac's bottom row is not visible with the keyboard open"
-    assert max(rows) < top, f"Bottom row {max(rows)} overlaps the text panel (top {top})"
-    print("PASS: the IME keeps the picture's scale and shifts the Mac's bottom row above the keyboard", flush=True)
+def has_green_near(frame, x, y, radius):
+    width, height, pixels = frame
+    for row in range(max(0, y - radius), min(height, y + radius + 1), 2):
+        for col in range(max(0, x - radius), min(width, x + radius + 1), 2):
+            i = (row * width + col) * 4
+            red, green, blue = pixels[i:i + 3]
+            if green > 180 and green - max(red, blue) > 100:
+                return True
+    return False
+
+
+def region_min_luma(frame, bounds):
+    width, height, pixels = frame
+    left, top, right, bottom = bounds
+    best = 255
+    for row in range(max(0, top), min(height, bottom)):
+        for col in range(max(0, left), min(width, right)):
+            i = (row * width + col) * 4
+            red, green, blue = pixels[i:i + 3]
+            best = min(best, (red * 299 + green * 587 + blue * 114) // 1000)
+    return best
+
+
+def node_bounds(label):
+    node = find(label)
+    assert node is not None, label
+    return list(map(int, re.findall(r"\d+", node.get("bounds"))))
+
+
+def long_press(x, y):
+    adb("shell", "input", "swipe", str(x), str(y), str(x), str(y), "900")
+
+
+def verify_reachability():
+    assert wait_find("在线", 10) is not None, "The reachable host was not marked online"
+    assert wait_find("离线", 10) is not None, "The unreachable host was not marked offline"
+    online = node_bounds("ScreenPort E2E")
+    offline = node_bounds("离线 Mac")
+    frame = screenshot()
+    online_min = region_min_luma(frame, online)
+    offline_min = region_min_luma(frame, offline)
+    # The offline card is drawn at 55% opacity, so its darkest text is much lighter.
+    assert offline_min > online_min + 40, (
+        f"The offline host is not dimmed ({offline_min} vs {online_min})"
+    )
+    x, y = (offline[0] + offline[2]) // 2, (offline[1] + offline[3]) // 2
+    adb("shell", "input", "tap", str(x), str(y))
+    time.sleep(0.8)
+    assert find("我的电脑") is not None and find("展开控制栏") is None, (
+        "Tapping the offline host should not start a session"
+    )
+    long_press(x, y)
+    assert wait_find("编辑电脑", 5) is not None, "Long-pressing the offline host did not open its settings"
+    adb("shell", "input", "keyevent", "KEYCODE_BACK")
+    assert wait_find("我的电脑", 5) is not None, "Back did not return to the host list"
+    print("PASS: reachability marks hosts online/offline, offline rows stay dimmed but open settings", flush=True)
+
+
+def verify_ime_centering():
+    width, height, _ = screenshot()
+    assert has_text_marker(screenshot()), "The text marker should be centred before opening the IME"
+    adb("shell", "input", "tap", str(width // 2), str(height // 2))
+    time.sleep(0.4)
+    tap("展开控制栏")
+    tap("系统键盘")
+    esc = wait_find("Esc", 5)
+    assert esc is not None, "The control dock did not appear with the IME"
+    assert find("输入即发送") is None and find("面板不透明度") is None, "The floating input panel is still present"
+    dock_top = list(map(int, re.findall(r"\d+", esc.get("bounds"))))[1]
+    assert dock_top < height * 0.8, f"The control dock is not above the IME (top {dock_top})"
+    frame = screenshot()
+    # The tapped marker centre should now sit in the middle of the area above the dock.
+    assert has_green_near(frame, width // 2, dock_top // 2, 48), (
+        "The last tapped area is not centred above the keyboard"
+    )
+    rows = red_rows(frame, width // 2)
+    assert rows and max(rows) < dock_top, "The Mac bottom row is not visible above the keyboard"
+    tap("收起控制键")
+    assert wait_find("展开控制键", 3) is not None, "The control dock did not collapse"
+    assert find("Esc") is None, "Collapsed dock still exposes keys"
+    tap("展开控制键")
+    assert wait_find("Esc", 3) is not None, "The control dock did not expand again"
+    tap("收起键盘")
+    time.sleep(0.5)
+    assert has_text_marker(screenshot()), "Closing the IME did not restore the previous view"
+    print("PASS: the IME centres the last tap above the keyboard, docks the keys and restores the view", flush=True)
+
+
+def verify_rfb_paste_channel(observed_input):
+    # The stock emulator IME cannot type non-ASCII; ADBKeyboard commits it via broadcast.
+    imes = adb("shell", "ime", "list", "-s", capture_output=True).stdout.decode()
+    if "com.android.adbkeyboard" not in imes:
+        subprocess.run([str(ADB), "-s", SERIAL, "install", "-r", "tests/fixtures/ADBKeyboard.apk"],
+                       check=True, timeout=60)
+        adb("shell", "ime", "enable", "com.android.adbkeyboard/.AdbIME")
+    adb("shell", "ime", "set", "com.android.adbkeyboard/.AdbIME")
+    time.sleep(1.0)
+    tap("展开控制栏")
+    tap("系统键盘")
+    time.sleep(1.0)
+    adb("shell", "am", "broadcast", "-a", "ADB_INPUT_TEXT", "--es", "msg", "é")
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline:
+        if any(item == ("clipboard", "é") for item in observed_input):
+            break
+        send_button = find("发送")
+        if send_button is not None:
+            tap("发送")
+        time.sleep(0.1)
+    adb("shell", "ime", "set", "com.google.android.inputmethod.latin/com.android.inputmethod.latin.LatinIME")
+    assert any(item == ("clipboard", "é") for item in observed_input), (
+        f"The experimental RFB channel did not send ClientCutText, observed={list(observed_input[-12:])}"
+    )
+    tap("收起键盘")
+    print("PASS: the experimental Chinese channel pastes over the RFB ClientCutText path", flush=True)
+
+
+def has_center_marker(frame):
+    # The touchpad cursor can sit on the exact centre pixel; look near it instead.
+    width, height, _ = frame
+    return has_green_near(frame, width // 2, height // 2, 60)
 
 
 def await_text_frame():
@@ -152,11 +263,11 @@ def verify_viewport_pan(pointer_events):
     tap("缩放")
     tap("收起控制栏")
     before = screenshot()
-    assert has_text_marker(before), "Zoom should keep the desktop center in view"
+    assert has_center_marker(before), "Zoom should keep the desktop center in view"
     width, height, _ = before
     # Horizontal first, while the center marker can still prove the view moved.
     event_start = len(pointer_events)
-    for _ in range(3):
+    for _ in range(4):
         adb("shell", "input", "swipe", str(width * 4 // 5), str(height // 2),
             str(width // 20), str(height // 2), "700")
     assert not has_text_marker(screenshot()), "Moving the cursor to the left edge did not pan the desktop"
@@ -170,7 +281,7 @@ def verify_viewport_pan(pointer_events):
         tap("放大")
     tap("缩放")
     tap("收起控制栏")
-    assert has_text_marker(screenshot()), "Resetting the view should center the desktop again"
+    assert has_center_marker(screenshot()), "Resetting the view should center the desktop again"
     x = str(width // 3)
     event_start = len(pointer_events)
     adb("shell", "input", "swipe", x, str(height // 8), x, str(height * 7 // 8), "700")
@@ -184,29 +295,30 @@ def verify_draft_recovery(connections, keypresses):
     baseline = len(keypresses)
     tap("展开控制栏")
     tap("系统键盘")
-    tap("改为手动")
-    tap("输入并发送到 Mac")
+    assert wait_find("Esc", 5) is not None, "The IME did not open for the draft test"
+    tap("暂存")
     adb("shell", "input", "text", "draft")
-    assert wait_find("draft") is not None, "The manually focused editor did not accept the draft"
-    assert len(keypresses) == baseline, "Manual draft was sent before the user submitted it"
+    assert wait_find("草稿 5 字", 3) is not None, "The dock did not show the held draft"
+    assert len(keypresses) == baseline, "The held draft was sent before the user submitted it"
     connections[-1].shutdown(socket.SHUT_RDWR)
     assert wait_find("重试", 10) is not None, "Dropping the host connection did not surface the retry overlay"
     tap("重试")
     assert wait_find("展开控制栏", 20) is not None, "The session did not reconnect after retry"
     tap("展开控制栏")
     tap("系统键盘")
-    assert find("draft") is not None, "The unsent draft was lost across the disconnect"
+    assert wait_find("草稿 5 字", 5) is not None, "The unsent draft was lost across the disconnect"
     tap("发送")
     deadline = time.monotonic() + 3
     while len(keypresses) < baseline + 5 and time.monotonic() < deadline:
         time.sleep(0.05)
     assert keypresses[baseline:] == list(map(ord, "draft")), keypresses[baseline:]
-    deadline = time.monotonic() + 2
-    while find("draft") is not None and time.monotonic() < deadline:
-        time.sleep(0.05)
-    assert find("draft") is None, "The draft field did not clear after the local write"
+    deadline = time.monotonic() + 3
+    while find("草稿 5 字") is not None and time.monotonic() < deadline:
+        time.sleep(0.1)
+    assert find("草稿 5 字") is None, "The draft counter did not clear after the local write"
     assert find("已写入连接，请查看远端画面。") is not None
-    print("PASS: drafts survive a dropped host, retry delivers them, and the field clears only after delivery", flush=True)
+    tap("收起键盘")
+    print("PASS: held drafts survive a dropped host, retry delivers them, and the counter clears only after delivery", flush=True)
 
 
 def verify_share_log():
@@ -217,7 +329,8 @@ def verify_share_log():
     adb("shell", "input", "keyevent", "KEYCODE_BACK")
     log = adb("shell", "run-as", PACKAGE, "cat", "cache/screenport-diagnostics.txt", capture_output=True).stdout.decode()
     assert "帧" in log or "自动" in log, log[-400:]
-    assert "hello" not in log, "Diagnostics must not contain user text"
+    assert "RFB 剪贴板" in log, "The diagnostics did not record the RFB channel's timing"
+    assert "hello" not in log and "draft" not in log and "é" not in log, "Diagnostics must not contain user text"
     print("PASS: share log writes a readable, content-free diagnostics file", flush=True)
 
 
@@ -238,12 +351,17 @@ def serve(listener, keypresses, pointer_events, update_requests, observed_input,
 
 def serve_connection(connection, keypresses, pointer_events, update_requests, observed_input):
     with connection, connection.makefile("rb") as request:
-        connection.sendall(b"RFB 003.008\n")
-        assert request.read(12) == b"RFB 003.008\n"
+        # Reachability probes open and close the socket without a handshake.
+        connection.sendall(b"RFB 003.889\n")
+        version = request.read(12)
+        if len(version) < 12 or not version.startswith(b"RFB 003."):
+            return
         connection.sendall(b"\x01\x01")
-        assert request.read(1) == b"\x01"
+        if not request.read(1):
+            return
         connection.sendall(bytes(4))
-        assert request.read(1)
+        if not request.read(1):
+            return
         name = b"ScreenPort E2E"
         pixel_format = struct.pack(">BBBBHHHBBB3x", 32, 24, 0, 1, 255, 255, 255, 16, 8, 0)
         connection.sendall(struct.pack(">HH", 800, 600) + pixel_format + struct.pack(">I", len(name)) + name)
@@ -277,6 +395,9 @@ def serve_connection(connection, keypresses, pointer_events, update_requests, ob
                 case 6:
                     length = struct.unpack(">3xI", request.read(7))[0]
                     observed_input.append(("clipboard", request.read(length).decode()))
+                case 0x0A:
+                    # Apple view-only toggle: a short plus a one-byte flag.
+                    request.read(3)
                 case unknown:
                     raise AssertionError(f"Unexpected RFB message {unknown}")
             if text_changed and incremental_pending:
@@ -301,11 +422,25 @@ def main():
         adb("reverse", target, target)
         try:
             adb("shell", "am", "force-stop", PACKAGE)
+            current_ime = adb("shell", "settings", "get", "secure", "default_input_method",
+                              capture_output=True).stdout.decode()
+            if "adbkeyboard" in current_ime:
+                adb("shell", "ime", "set", "com.google.android.inputmethod.latin/com.android.inputmethod.latin.LatinIME")
             sdk = int(adb("shell", "getprop", "ro.build.version.sdk", capture_output=True).stdout)
             permission = "NEARBY_WIFI_DEVICES" if sdk >= 33 else "ACCESS_FINE_LOCATION"
             adb("shell", "pm", "grant", PACKAGE, f"android.permission.{permission}")
-            host = {"id": "screenport-e2e", "name": "ScreenPort E2E", "host": "127.0.0.1", "port": port, "authMode": "NONE"}
-            preferences = f'<map><string name="hosts_v1">{json.dumps([host])}</string><boolean name="clipboard_sync" value="false" /></map>'
+            with socket.socket() as unused:
+                unused.bind(("127.0.0.1", 0))
+                offline_port = unused.getsockname()[1]
+            host = {
+                "id": "screenport-e2e", "name": "ScreenPort E2E", "host": "127.0.0.1", "port": port,
+                "authMode": "NONE", "chinesePasteChannel": "RFB",
+            }
+            offline = {
+                "id": "screenport-offline", "name": "离线 Mac", "host": "127.0.0.1", "port": offline_port,
+                "authMode": "NONE",
+            }
+            preferences = f'<map><string name="hosts_v1">{json.dumps([host, offline])}</string><boolean name="clipboard_sync" value="false" /></map>'
             adb("shell", "run-as", PACKAGE, "mkdir", "-p", "shared_prefs")
             adb("shell", "-T", f"run-as {PACKAGE} sh -c 'cat > shared_prefs/screenport.xml'", input=preferences.encode())
             adb("shell", "am", "start", "-W", "-n", f"{PACKAGE}/.MainActivity")
@@ -314,6 +449,7 @@ def main():
             tap("停止")
             assert find("扫描") is not None, "Manual discovery should stop on request"
             print("PASS: startup leaves discovery off and manual scanning still works", flush=True)
+            verify_reachability()
             tap("ScreenPort E2E")
             if find("连接") is not None:
                 tap("连接")
@@ -331,11 +467,11 @@ def main():
             verify_click_feedback(pointer_events)
             tap("展开控制栏")
             tap("系统键盘")
-            assert find("输入即发送") is not None
+            assert wait_find("Esc", 5) is not None, "The system keyboard did not open the control dock"
+            assert find("输入即发送") is None and find("面板不透明度") is None, "The floating input panel is still present"
             ime = adb("shell", "dumpsys", "input_method", capture_output=True).stdout.decode()
             assert re.search(r"mInputShown=true", ime), "Android IME did not show"
-            print("PASS: keyboard opens with an active text editor", flush=True)
-            verify_ime_shift()
+            print("PASS: the system keyboard opens directly with the docked control keys", flush=True)
             adb("shell", "input", "text", "hello")
             deadline = time.monotonic() + 3
             while len(observed_input) < 10 and time.monotonic() < deadline:
@@ -348,11 +484,7 @@ def main():
             await_text_frame()
             assert update_requests.count(False) == 1, "Text update triggered an unnecessary full-frame request"
             print("PASS: committed text sends automatically in order, keeps the IME open and updates incrementally", flush=True)
-            tap("展开控制栏")
-            tap("系统键盘")
-            tap("控制键")
-            assert find("Esc") is not None, "Control keys are unreachable"
-            tap("收起键盘")
+            verify_ime_centering()
             tap("展开控制栏")
             tap("更多")
             tap("分辨率")
@@ -363,6 +495,7 @@ def main():
             tap("关闭")
             verify_viewport_pan(pointer_events)
             verify_draft_recovery(connections, keypresses)
+            verify_rfb_paste_channel(observed_input)
             verify_share_log()
         finally:
             adb("shell", "am", "force-stop", PACKAGE)

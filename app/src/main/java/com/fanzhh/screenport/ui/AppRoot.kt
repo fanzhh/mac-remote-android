@@ -7,8 +7,10 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -18,6 +20,10 @@ import com.fanzhh.screenport.MainActivity
 import com.fanzhh.screenport.data.HostProfile
 import com.fanzhh.screenport.data.ProfileStore
 import com.fanzhh.screenport.net.NearbyDiscovery
+import com.fanzhh.screenport.net.probeHostReachable
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 
 private sealed interface Screen {
     data object Home : Screen
@@ -32,6 +38,24 @@ fun AppRoot() {
     var hosts by remember { mutableStateOf(store.loadHosts()) }
     var settings by remember { mutableStateOf(store.loadSettings()) }
     var screen by remember { mutableStateOf<Screen>(Screen.Home) }
+
+    // Reachability is probed on launch and on manual refresh; never triggers a
+    // Bonjour scan, which stays manual by design.
+    var hostStatus by remember { mutableStateOf<Map<String, Boolean>>(emptyMap()) }
+    var probing by remember { mutableStateOf(false) }
+    var probeRequest by remember { mutableIntStateOf(0) }
+    LaunchedEffect(hosts, probeRequest) {
+        if (hosts.isEmpty()) {
+            hostStatus = emptyMap()
+            probing = false
+            return@LaunchedEffect
+        }
+        probing = true
+        hostStatus = coroutineScope {
+            hosts.map { host -> async { host.id to probeHostReachable(host) } }.awaitAll().toMap()
+        }
+        probing = false
+    }
 
     val discovery = remember { NearbyDiscovery(context) }
     val nearby by discovery.services.collectAsState()
@@ -80,6 +104,9 @@ fun AppRoot() {
             nearby = nearby,
             scanning = scanning,
             discoveryError = discoveryError,
+            hostStatus = hostStatus,
+            probing = probing,
+            onRefresh = { probeRequest++ },
             onToggleScan = { enabled ->
                 if (enabled) {
                     startDiscovery()
@@ -140,6 +167,7 @@ fun AppRoot() {
                 session = session,
                 onExit = {
                     hosts = store.loadHosts()
+                    probeRequest++
                     screen = Screen.Home
                 },
                 onEnterPip = if (supportsPip) {

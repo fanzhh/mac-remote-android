@@ -5,6 +5,9 @@ import java.util.UUID
 
 enum class SshAuth { PASSWORD, PRIVATE_KEY }
 
+/** How non-ASCII text is delivered to an Apple screen-sharing session. */
+enum class ChinesePasteChannel { SSH, RFB }
+
 enum class SessionMode { TOUCHPAD, DIRECT }
 
 data class HostProfile(
@@ -26,6 +29,7 @@ data class HostProfile(
     val sshPassword: String = "",
     val sshKey: String = "",
     val appleVirtualDisplay: Boolean = false,
+    val chinesePasteChannel: ChinesePasteChannel = ChinesePasteChannel.SSH,
 ) {
     val displayName: String get() = name.ifBlank { host.ifBlank { "未命名电脑" } }
 

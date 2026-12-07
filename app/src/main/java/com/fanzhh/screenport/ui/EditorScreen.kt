@@ -37,6 +37,7 @@ import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.TextFields
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.AlertDialog
@@ -67,6 +68,7 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.fanzhh.screenport.data.HostProfile
+import com.fanzhh.screenport.data.ChinesePasteChannel
 import com.fanzhh.screenport.data.SshAuth
 import com.fanzhh.screenport.protocol.AuthMode
 
@@ -109,6 +111,9 @@ fun EditorScreen(
     }
     var sshKey by remember(initial?.id) { mutableStateOf(initial?.sshKey.orEmpty()) }
     var showSshPassword by remember { mutableStateOf(false) }
+    var chinesePasteChannel by remember(initial?.id) {
+        mutableStateOf(initial?.chinesePasteChannel ?: ChinesePasteChannel.SSH)
+    }
 
     var viewOnly by remember(initial?.id) { mutableStateOf(initial?.viewOnly ?: false) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -170,6 +175,7 @@ fun EditorScreen(
                 sshAuth = sshAuth,
                 sshPassword = sshPassword,
                 sshKey = sshKey,
+                chinesePasteChannel = chinesePasteChannel,
             ).withDefaults(),
         )
     }
@@ -484,6 +490,37 @@ fun EditorScreen(
                             color = TextTertiary,
                         )
                     }
+                }
+
+                SectionCard("中文输入通道", Icons.Rounded.TextFields) {
+                    Row(
+                        Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(7.dp),
+                    ) {
+                        ChoiceChip(
+                            "SSH 剪贴板（默认）",
+                            chinesePasteChannel == ChinesePasteChannel.SSH,
+                        ) {
+                            chinesePasteChannel = ChinesePasteChannel.SSH
+                        }
+                        ChoiceChip(
+                            "RFB 剪贴板（实验）",
+                            chinesePasteChannel == ChinesePasteChannel.RFB,
+                        ) {
+                            chinesePasteChannel = ChinesePasteChannel.RFB
+                        }
+                    }
+                    Spacer(Modifier.height(9.dp))
+                    Text(
+                        when (chinesePasteChannel) {
+                            ChinesePasteChannel.SSH ->
+                                "中文与表情经 SSH 会话写入 Mac 剪贴板后按 ⌘V。稳定，但每次多一次 SSH 往返。"
+                            ChinesePasteChannel.RFB ->
+                                "直接在同一条屏幕共享连接里发送剪贴板文本再按 ⌘V，不经过 SSH。实验功能，需在真机确认 Mac 接受。"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = TextTertiary,
+                    )
                 }
 
                 SectionCard("会话选项", Icons.Rounded.Visibility) {

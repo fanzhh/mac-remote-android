@@ -90,6 +90,7 @@ class ProfileStore(context: Context) {
         put("viewOnly", host.viewOnly)
         put("sshEnabled", host.sshEnabled)
         put("appleVirtualDisplay", host.appleVirtualDisplay)
+        put("chinesePasteChannel", host.chinesePasteChannel.name)
         put("sshHost", host.sshHost)
         put("sshPort", host.sshPort)
         put("sshUser", host.sshUser)
@@ -103,6 +104,9 @@ class ProfileStore(context: Context) {
             .getOrDefault(AuthMode.AUTO)
         val sshAuth = runCatching { SshAuth.valueOf(obj.optString("sshAuth", "PASSWORD")) }
             .getOrDefault(SshAuth.PASSWORD)
+        val chinesePasteChannel = runCatching {
+            ChinesePasteChannel.valueOf(obj.optString("chinesePasteChannel", "SSH"))
+        }.getOrDefault(ChinesePasteChannel.SSH)
         return HostProfile(
             id = obj.optString("id").ifBlank { java.util.UUID.randomUUID().toString() },
             name = obj.optString("name"),
@@ -114,6 +118,7 @@ class ProfileStore(context: Context) {
             viewOnly = obj.optBoolean("viewOnly", false),
             sshEnabled = obj.optBoolean("sshEnabled", false),
             appleVirtualDisplay = obj.optBoolean("appleVirtualDisplay", false),
+            chinesePasteChannel = chinesePasteChannel,
             sshHost = obj.optString("sshHost"),
             sshPort = obj.optInt("sshPort", 22),
             sshUser = obj.optString("sshUser"),
