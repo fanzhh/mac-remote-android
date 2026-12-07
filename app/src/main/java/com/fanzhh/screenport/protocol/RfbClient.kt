@@ -75,6 +75,12 @@ class RfbClient(
 
     private var pixels = IntArray(0)
 
+    // Written and read on the RFB reader thread, including onFrame callbacks.
+    internal var lastPixelFrameNanos = 0L
+        private set
+    internal var activeFrameReceiveNanos = 0L
+        private set
+
     private var inflater: Inflater? = null
     private var scratchBytes = ByteArray(0)
     private var scratchInts = IntArray(0)
@@ -427,10 +433,13 @@ class RfbClient(
     }
 
     private fun handleFramebufferUpdate() {
+        // The message type is already here, so idle time before a frame is excluded.
+        val started = System.nanoTime()
         input.readUnsignedByte() // padding
         val rectCount = input.readUnsignedShort()
         var dirty: DirtyRect? = null
-        var newVirtualSize: Pair<Int, Int>? = null
+        var virtualLayoutChanged = false
+        var receivedPixels = 0L
 
         repeat(rectCount) {
             val x = input.readUnsignedShort()
@@ -443,6 +452,7 @@ class RfbClient(
                 0 -> {
                     checkRect(x, y, w, h)
                     decodeRaw(x, y, w, h)
+                    receivedPixels += w.toLong() * h
                     dirty = accumulate(dirty, x, y, w, h)
                 }
                 1 -> {
@@ -453,6 +463,7 @@ class RfbClient(
                 16 -> {
                     checkRect(x, y, w, h)
                     decodeZrle(x, y, w, h)
+                    receivedPixels += w.toLong() * h
                     dirty = accumulate(dirty, x, y, w, h)
                 }
                 APPLE_DISPLAY_INFO -> {
@@ -469,7 +480,15 @@ class RfbClient(
                     val fields = ByteBuffer.wrap(layout)
                     val displayWidth = fields.getShort(6).toInt() and 0xffff
                     val displayHeight = fields.getShort(8).toInt() and 0xffff
-                    if (fields.getInt(14) and 1 != 0) newVirtualSize = displayWidth to displayHeight
+                    if (fields.getInt(14) and 1 != 0 && displayWidth > 0 && displayHeight > 0) {
+                        virtualLayoutChanged = true
+                        if (displayWidth != width || displayHeight != height) {
+                            applyResize(displayWidth, displayHeight)
+                            // Rectangles before this layout used the previous backing store.
+                            dirty = null
+                            receivedPixels = 0
+                        }
+                    }
                 }
                 -223 -> {
                     if (w > 0 && h > 0) {
@@ -481,55 +500,36 @@ class RfbClient(
             }
         }
 
-        var publish: DirtyRect? = null
+        val received = System.nanoTime()
+        activeFrameReceiveNanos = 0L
         if (options.appleVirtualDisplay) {
             synchronized(displayLock) {
-                val size = newVirtualSize
-                if (size != null) {
+                if (virtualLayoutChanged) {
                     virtualLayoutReceived = true
                     displayResizeInProgress = false
                     fullFramePending = false
-                    if (size != (width to height)) {
-                        // A layout message only announces the new geometry; its
-                        // pixels have not arrived yet. Keep the previous image
-                        // on screen and publish once real pixels of the new
-                        // size land, so the display never swaps to a blank or
-                        // half-painted desktop at the announced size.
-                        applyResize(size.first, size.second)
-                        val pending = dirty
-                        if (pending != null &&
-                            pending.x + pending.width <= width && pending.y + pending.height <= height
-                        ) {
-                            publish = pending
-                        }
-                    } else {
-                        // Same-size layout frames carry no new pixels either;
-                        // only publish pixel rects that this update decoded.
-                        publish = dirty
-                    }
                     sendPendingDisplaySize()
                     if (!displayResizeInProgress) {
                         writeMessage { writeAppleUpdateArming(width, height) }
                         requestFullFrame()
                     }
                 } else if (virtualLayoutReceived && dirty != null) {
+                    if (!displayResizeInProgress && !fullFramePending && receivedPixels >= width.toLong() * height / 4) {
+                        activeFrameReceiveNanos = received - started
+                    }
                     fullFramePending = false
                     sendPendingDisplaySize()
-                    // Re-arm the push so the Mac keeps sending updates; without
-                    // this the stream stops after the frame that followed arming.
-                    if (!displayResizeInProgress) {
-                        writeMessage { writeAppleUpdateArming(width, height) }
-                    }
-                    publish = dirty
+                    // Re-arm the push so the Mac keeps sending updates.
+                    if (!displayResizeInProgress) writeMessage { writeAppleUpdateArming(width, height) }
                 }
             }
         } else {
             sendUpdateRequest(incremental = true)
-            publish = dirty
         }
-        if (publish != null) {
+        if (dirty != null && (!options.appleVirtualDisplay || virtualLayoutReceived)) {
+            if (receivedPixels > 0) lastPixelFrameNanos = received
             framesReceived++
-            callbacks.onFrame(publish)
+            callbacks.onFrame(dirty)
         }
     }
 
@@ -781,7 +781,7 @@ class RfbClient(
 
     private inline fun writeMessage(block: DataOutputStream.() -> Unit) {
         synchronized(writeLock) {
-            if (closed) return
+            if (closed) throw EOFException("RFB connection is closed")
             output.block()
             output.flush()
         }

@@ -7,6 +7,7 @@ import android.graphics.Bitmap
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.util.Log
 import android.view.KeyEvent
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -14,6 +15,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.unit.IntSize
 import com.fanzhh.screenport.data.AppSettings
 import com.fanzhh.screenport.data.HostProfile
 import com.fanzhh.screenport.data.ProfileStore
@@ -29,7 +31,6 @@ import com.fanzhh.screenport.protocol.KeyModifiers
 import com.fanzhh.screenport.protocol.RfbCallbacks
 import com.fanzhh.screenport.protocol.RfbClient
 import com.fanzhh.screenport.protocol.RfbException
-import com.fanzhh.screenport.net.SupportedDisplayMode
 import com.fanzhh.screenport.protocol.RfbOptions
 import com.fanzhh.screenport.protocol.X11Keys
 import kotlinx.coroutines.CancellationException
@@ -38,10 +39,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import java.io.IOException
 import java.io.EOFException
 import java.net.ConnectException
@@ -50,6 +52,7 @@ import java.net.SocketTimeoutException
 import java.net.UnknownHostException
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -84,28 +87,64 @@ class SessionViewModel(
     @Volatile private var connectionId = 0
     private val frameDispatchPending = AtomicBoolean(false)
 
-    private val displayResizeMutex = Mutex()
-
     val usesVirtualDisplay: Boolean
         get() = profile.appleVirtualDisplay && profile.sshEnabled
 
-    suspend fun adaptMacDisplay(width: Int, height: Int) = withContext(Dispatchers.IO) {
-        displayResizeMutex.withLock {
-            if (usesVirtualDisplay) {
-                val client = rfb ?: throw IOException("屏幕共享已断开")
-                client.requestVirtualDisplaySize(width, height)
-            } else {
-                val ssh = transport as? SshTransport ?: throw IOException("调整分辨率需要 SSH 隧道")
-                ssh.adaptMacDisplay(width, height)
+    private val displayResizeMutex = Mutex()
+
+    suspend fun resizeVirtualDisplay(size: IntSize) {
+        if (!usesVirtualDisplay) return
+        val client = rfb ?: throw IOException("屏幕共享已断开")
+        withContext(Dispatchers.IO) {
+            displayResizeMutex.withLock {
+                ensureActive()
+                if (rfb === client) client.requestVirtualDisplaySize(size.width, size.height)
             }
         }
     }
 
-    suspend fun supportedDisplayModes(): List<SupportedDisplayMode> = withContext(Dispatchers.IO) {
-        displayResizeMutex.withLock {
-            val ssh = transport as? SshTransport ?: throw IOException("调整分辨率需要 SSH 隧道")
-            ssh.querySupportedMacDisplayModes()
+    var automaticResolutionIndex by mutableIntStateOf(0)
+        private set
+
+    private var automaticResolutionCount = 0
+    private var lastActiveFrameNanos = 0L
+    private var nextResolutionChangeNanos = 0L
+    private var slowFrames = 0
+    private var fastFrames = 0
+
+    fun configureAutomaticResolution(count: Int) {
+        automaticResolutionCount = count
+        if (count > 0) automaticResolutionIndex = automaticResolutionIndex.coerceAtMost(count - 1)
+        resetResolutionSamples()
+    }
+
+    private fun resetResolutionSamples() {
+        lastActiveFrameNanos = 0L
+        nextResolutionChangeNanos = System.nanoTime() + 6_000_000_000L
+        slowFrames = 0
+        fastFrames = 0
+    }
+
+    private fun observeVirtualFrame(receivedAt: Long, receiveNanos: Long) {
+        if (automaticResolutionCount <= 1) return
+        if (lastActiveFrameNanos == 0L || receivedAt - lastActiveFrameNanos > 2_500_000_000L) {
+            slowFrames = 0
+            fastFrames = 0
         }
+        lastActiveFrameNanos = receivedAt
+        slowFrames = if (receiveNanos >= 150_000_000L) slowFrames + 1 else 0
+        fastFrames = if (receiveNanos <= 45_000_000L) fastFrames + 1 else 0
+        if (receivedAt < nextResolutionChangeNanos) return
+        val next = when {
+            slowFrames >= 3 -> (automaticResolutionIndex + 1).coerceAtMost(automaticResolutionCount - 1)
+            fastFrames >= 10 -> (automaticResolutionIndex - 1).coerceAtLeast(0)
+            else -> return
+        }
+        if (next == automaticResolutionIndex) return
+        nextResolutionChangeNanos = receivedAt + 12_000_000_000L
+        slowFrames = 0
+        fastFrames = 0
+        automaticResolutionIndex = next
     }
 
     // --- Observable session state ------------------------------------------------
@@ -168,6 +207,7 @@ class SessionViewModel(
 
     val bitmapLock = Any()
 
+    private var decodedBitmap: Bitmap? = null
     private var captureScratch = IntArray(0)
     private val connectionLock = Any()
     private val pressedKeys = HashMap<Int, List<Int>>()
@@ -215,13 +255,9 @@ class SessionViewModel(
             postForConnection(connection) {
                 this@SessionViewModel.desktopName =
                     desktopName.ifBlank { profile.displayName }
-                remoteWidth = width
-                remoteHeight = height
-                cursorX = width / 2f
-                cursorY = height / 2f
+                if (!usesVirtualDisplay && remoteWidth == 0) updateDisplayedGeometry(width, height)
                 phase = SessionPhase.CONNECTED
                 stage = "已连接"
-                SessionWindowState.aspectRatio = aspectRatioFor(width, height)
                 startStats()
             }
         }
@@ -234,17 +270,18 @@ class SessionViewModel(
         }
 
         override fun onFrame(dirty: DirtyRect?) {
-            if (dirty != null) copyFrame(connection, dirty)
-        }
-
-        override fun onResize(width: Int, height: Int) {
-            postForConnection(connection) {
-                remoteWidth = width
-                remoteHeight = height
-                cursorX = cursorX.coerceIn(0f, (width - 1).coerceAtLeast(1).toFloat())
-                cursorY = cursorY.coerceIn(0f, (height - 1).coerceAtLeast(1).toFloat())
-                SessionWindowState.aspectRatio = aspectRatioFor(width, height)
+            if (dirty == null || connection != connectionId) return
+            val client = rfb ?: return
+            val receivedAt = client.lastPixelFrameNanos
+            val receiveNanos = client.activeFrameReceiveNanos
+            val probe = textFrameProbe.get()
+            if (probe != null && probe.connection == connection && receivedAt >= probe.writtenAt &&
+                textFrameProbe.compareAndSet(probe, null)
+            ) {
+                Log.d("ScreenPortTiming", "next_pixel_frame_ms=${(receivedAt - probe.writtenAt) / 1_000_000}")
             }
+            if (receiveNanos > 0) postForConnection(connection) { observeVirtualFrame(receivedAt, receiveNanos) }
+            copyFrame(connection, dirty)
         }
 
         override fun onClipboard(text: String) {
@@ -276,6 +313,8 @@ class SessionViewModel(
         authMethod = ""
         framesPerSecond = 0
         bytesPerSecond = 0
+        automaticResolutionIndex = 0
+        resetResolutionSamples()
 
         job = scope.launch {
             try {
@@ -306,14 +345,17 @@ class SessionViewModel(
                             counting = counter
                             rfb = newClient
                         }
-                        if (profile.appleVirtualDisplay && profile.sshEnabled) {
+                        if (usesVirtualDisplay) {
                             val resources = appContext.resources
                             val display = resources.configuration
                             val density = resources.displayMetrics.density
-                            newClient.requestVirtualDisplaySize(
-                                (display.screenWidthDp * density).toInt(),
-                                (display.screenHeightDp * density).toInt(),
+                            val window = IntSize(
+                                (display.screenWidthDp * density).roundToInt(),
+                                (display.screenHeightDp * density).roundToInt(),
                             )
+                            virtualResolutions(window).firstOrNull()?.size?.let { size ->
+                                newClient.requestVirtualDisplaySize(size.width, size.height)
+                            }
                         }
                         try {
                             newClient.connect()
@@ -374,6 +416,8 @@ class SessionViewModel(
             counting = null
         }
         stopStats()
+        pendingText?.let { finishText(it, "连接已断开，草稿已保留。重试前请检查远端输入。") }
+        textFrameProbe.set(null)
         lastPointerClick = null
         transport?.let(::closeTransport)
         transport = null
@@ -381,6 +425,7 @@ class SessionViewModel(
         synchronized(motionLock) { pendingMotion = null }
         synchronized(bitmapLock) {
             bitmap = null
+            decodedBitmap = null
             captureScratch = IntArray(0)
         }
         frameDispatchPending.set(false)
@@ -457,19 +502,35 @@ class SessionViewModel(
         client.readRegion(rect.x, rect.y, rect.width, rect.height, scratch)
         synchronized(bitmapLock) {
             if (connection != connectionId) return
-            var current = bitmap
+            var current = decodedBitmap
             if (current == null || current.width != width || current.height != height) {
                 current = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-                bitmap = current
+                decodedBitmap = current
             }
             current.setPixels(scratch, 0, rect.width, rect.x, rect.y, rect.width, rect.height)
             if (frameDispatchPending.compareAndSet(false, true)) {
                 postForConnection(connection) {
-                    frameDispatchPending.set(false)
-                    frameTick++
+                    synchronized(bitmapLock) {
+                        frameDispatchPending.set(false)
+                        decodedBitmap?.let {
+                            bitmap = it
+                            updateDisplayedGeometry(it.width, it.height)
+                            frameTick++
+                        }
+                    }
                 }
             }
         }
+    }
+
+    private fun updateDisplayedGeometry(width: Int, height: Int) {
+        if (remoteWidth == width && remoteHeight == height) return
+        cursorX = if (remoteWidth == 0) width / 2f else cursorX.coerceIn(0f, (width - 1).toFloat())
+        cursorY = if (remoteHeight == 0) height / 2f else cursorY.coerceIn(0f, (height - 1).toFloat())
+        remoteWidth = width
+        remoteHeight = height
+        lastPointerClick = null
+        SessionWindowState.aspectRatio = aspectRatioFor(width, height)
     }
 
     private fun aspectRatioFor(width: Int, height: Int): Float {
@@ -704,87 +765,90 @@ class SessionViewModel(
         submitInput(allowViewOnly = true) { it.requestFullFrame() }
     }
 
-    /** Outcome of a text send; keeps the draft until the host accepted it. */
-    interface TextSendListener {
-        /** The text reached the host; the UI may release the matching draft. */
-        fun onTextSent() {}
+    private class TextWrite(val complete: (String?) -> Unit)
+    private data class TextFrameProbe(val connection: Int, val writtenAt: Long)
+    private val textFrameProbe = AtomicReference<TextFrameProbe?>()
+    private var pendingText: TextWrite? = null
 
-        /** The send failed; the draft must stay editable for retry. */
-        fun onTextFailure(message: String) {}
+    private fun finishText(write: TextWrite, error: String?) {
+        if (pendingText !== write) return
+        pendingText = null
+        write.complete(error)
     }
 
-    /** Type text one keysym at a time; used for hardware-keyboard-like input. */
-    fun typeText(text: String): Boolean = typeText(text, null)
-
-    fun typeText(text: String, listener: TextSendListener?): Boolean {
-        if (text.isEmpty()) return false
-        val trimmed = text.take(4000)
-        val connection = connectionId
-        val queued = submitInput { client ->
-            try {
-                // Apple Remote Desktop keeps its existing inter-key pacing.
-                val keys = IntArray(if (client.isAppleServer) 1 else 64)
-                var index = 0
-                while (index < trimmed.length && rfb === client) {
-                    var count = 0
-                    while (count < keys.size && index < trimmed.length) {
-                        val codePoint = trimmed.codePointAt(index)
-                        index += Character.charCount(codePoint)
-                        keys[count++] = when (codePoint) {
-                            '\n'.code, '\r'.code -> X11Keys.RETURN
-                            '\t'.code -> X11Keys.TAB
-                            else -> if (codePoint in 0x20..0xFF) codePoint else 0x01000000 or codePoint
-                        }
-                    }
-                    client.sendKeyPresses(keys, count)
-                    if (client.isAppleServer && index < trimmed.length) Thread.sleep(8)
-                }
-                if (index >= trimmed.length && rfb === client) {
-                    postForConnection(connection) { listener?.onTextSent() }
-                }
-            } catch (failure: IOException) {
-                postForConnection(connection) {
-                    listener?.onTextFailure("键入中断，草稿已保留：${humanize(failure)}")
-                }
-            }
+    /** Completes on the main thread after local writes or when the connection is torn down. */
+    fun sendText(text: String, typeOnly: Boolean, onComplete: (String?) -> Unit) {
+        val client = rfb
+        if (client == null || phase != SessionPhase.CONNECTED || viewOnly) {
+            onComplete("会话无法发送文本，草稿已保留。")
+            return
         }
-        if (!queued) listener?.onTextFailure("会话未连接，无法发送文本。")
-        return queued
-    }
-
-    fun sendText(text: String, listener: TextSendListener?): Boolean {
-        if (text.isEmpty()) return false
-        val client = rfb ?: return false
-        if (text.all { it in ' '..'~' || it == '\n' || it == '\t' || it == '\r' }) {
-            return typeText(text, listener)
+        if (pendingText != null) {
+            onComplete("已有文字正在发送，草稿已保留。")
+            return
         }
+        val useKeys = typeOnly || text.all { it in ' '..'~' || it == '\n' || it == '\t' || it == '\r' }
         val ssh = transport as? SshTransport
-        if (client.isAppleServer && ssh == null) {
-            listener?.onTextFailure("向这台 Mac 发送中文或表情需要启用 SSH 隧道。")
-            return false
+        if (!useKeys && client.isAppleServer && ssh == null) {
+            onComplete("向这台 Mac 粘贴中文或表情需要启用 SSH 隧道。")
+            return
         }
+        val write = TextWrite(onComplete)
+        pendingText = write
         val connection = connectionId
-        val queued = submitInput { activeClient ->
+        val queuedAt = System.nanoTime()
+        if (!submitInput { active ->
+            val started = System.nanoTime()
+            var error: String? = null
             try {
-                if (activeClient.isAppleServer && ssh != null) {
-                    ssh.copyTextToMac(text)
+                if (useKeys) {
+                    writeTextKeys(active, text)
                 } else {
-                    activeClient.sendClientCutText(text)
-                    Thread.sleep(180)
+                    if (active.isAppleServer) {
+                        try {
+                            checkNotNull(ssh).copyTextToMac(text)
+                        } catch (_: IOException) {
+                            error = "主机剪贴板写入失败，草稿已保留。"
+                            return@submitInput
+                        }
+                    } else {
+                        active.sendClientCutText(text)
+                        Thread.sleep(180)
+                    }
+                    if (rfb !== active) throw EOFException()
+                    pressCombo(active, 'v'.code, KeyModifiers(meta = true))
                 }
-                if (rfb !== activeClient) return@submitInput
-                pressCombo(activeClient, 'v'.code, KeyModifiers(meta = true))
-                // The local write finished; distinguish it from the remote
-                // echo, which the next framebuffer update will confirm.
-                postForConnection(connection) { listener?.onTextSent() }
-            } catch (failure: IOException) {
-                postForConnection(connection) {
-                    listener?.onTextFailure("无法写入主机剪贴板，草稿已保留。")
+                val writtenAt = System.nanoTime()
+                if (connection == connectionId) textFrameProbe.set(TextFrameProbe(connection, writtenAt))
+            } catch (failure: Exception) {
+                error = "发送中断，草稿已保留。重试前请检查远端输入。"
+                if (failure is IOException || failure is InterruptedException) throw failure
+            } finally {
+                val elapsed = (System.nanoTime() - started) / 1_000_000
+                Log.d("ScreenPortTiming", "text_queue_ms=${(started - queuedAt) / 1_000_000} text_write_ms=$elapsed ok=${error == null}")
+                postForConnection(connection) { finishText(write, error) }
+            }
+        }) finishText(write, "会话已断开，草稿已保留。")
+    }
+
+    private fun writeTextKeys(client: RfbClient, text: String) {
+        val keys = IntArray(if (client.isAppleServer) 1 else 64)
+        var index = 0
+        while (index < text.length) {
+            if (rfb !== client) throw EOFException()
+            var count = 0
+            while (count < keys.size && index < text.length) {
+                val codePoint = text.codePointAt(index)
+                index += Character.charCount(codePoint)
+                keys[count++] = when (codePoint) {
+                    '\n'.code, '\r'.code -> X11Keys.RETURN
+                    '\t'.code -> X11Keys.TAB
+                    else -> if (codePoint in 0x20..0xFF) codePoint else 0x01000000 or codePoint
                 }
             }
+            client.sendKeyPresses(keys, count)
+            if (client.isAppleServer && index < text.length) Thread.sleep(8)
         }
-        if (!queued) listener?.onTextFailure("会话未连接，无法发送文本。")
-        return queued
     }
 
     /** Handles physical keyboard events; returns true when consumed. */

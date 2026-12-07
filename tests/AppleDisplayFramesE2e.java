@@ -12,6 +12,7 @@ class AppleDisplayFramesE2e {
     private static final int HEIGHT = 600;
     private static final int RESIZED_WIDTH = 960;
     private static final int RESIZED_HEIGHT = 720;
+    private static final int FINAL_WIDTH = 1024;
     private static final byte[] VERSION = "RFB 003.889\n".getBytes(StandardCharsets.US_ASCII);
 
     public static void main(String[] args) throws Exception {
@@ -30,6 +31,7 @@ class AppleDisplayFramesE2e {
                 var options = new RfbOptions(new int[] {16, 1, 0, -223}, true, 16000000, true, false);
                 try (var client = new RfbClient(socket.getInputStream(), socket.getOutputStream(),
                         new Credentials("fixture", "fixture", AuthMode.MAC_ACCOUNT, false), events, options)) {
+                    events.client = client;
                     client.connect();
                     expect(events.changedFrames == 0, "layout was published as pixels before the first image");
                     try {
@@ -38,9 +40,14 @@ class AppleDisplayFramesE2e {
                         if (!(error instanceof EOFException)) throw error;
                     }
                     fakeMac.get(5, TimeUnit.SECONDS);
-                    expect(events.changedFrames == 3, "expected two original updates and one resized update");
-                    expect(client.getWidth() == RESIZED_WIDTH && client.getHeight() == RESIZED_HEIGHT, "new size was not accepted");
-                    expect(client.pixelAt(0, 0) == 0xff302010, "resized update was not decoded");
+                    expect(events.changedFrames == 4, "expected two original updates and two resized updates");
+                    expect(events.activeSamples == 1, "only the slow, substantial incremental frame should count");
+                    expect(events.activeReceiveNanos >= 150_000_000L, "throttled frame did not register its read time");
+                    expect(events.resizedPixel == 0xff302010, "resized update was not decoded");
+                    expect(client.getWidth() == FINAL_WIDTH && client.getHeight() == RESIZED_HEIGHT,
+                            "mixed layout and pixel update did not change the geometry");
+                    expect(client.pixelAt(FINAL_WIDTH - 1, 0) == 0xff605040,
+                            "pixel after the layout rectangle was decoded using the wrong geometry");
                 }
             }
         }
@@ -92,8 +99,14 @@ class AppleDisplayFramesE2e {
         out.write(new byte[] {1, 2, 3, 0});
         readArming(in, WIDTH, HEIGHT);
         out.writeInt(0); // Idle update, no pixel change.
-        frameHeader(out, 1, 1, 0);
-        out.write(new byte[] {4, 5, 6, 0});
+        frameHeader(out, WIDTH / 2, HEIGHT / 2, 0);
+        try {
+            Thread.sleep(240);
+        } catch (InterruptedException error) {
+            Thread.currentThread().interrupt();
+            throw new IOException(error);
+        }
+        out.write(new byte[WIDTH * HEIGHT]);
         readArming(in, WIDTH, HEIGHT);
         sendLayout(out, RESIZED_WIDTH, RESIZED_HEIGHT);
         readArming(in, RESIZED_WIDTH, RESIZED_HEIGHT);
@@ -101,10 +114,24 @@ class AppleDisplayFramesE2e {
         frameHeader(out, 1, 1, 0);
         out.write(new byte[] {16, 32, 48, 0});
         readArming(in, RESIZED_WIDTH, RESIZED_HEIGHT);
+
+        out.writeShort(0);
+        out.writeShort(2);
+        writeLayoutRectangle(out, FINAL_WIDTH, RESIZED_HEIGHT);
+        writeRectangleHeader(out, FINAL_WIDTH - 1, 1, 1, 0);
+        out.write(new byte[] {64, 80, 96, 0});
+        readArming(in, FINAL_WIDTH, RESIZED_HEIGHT);
+        readFullRequest(in, FINAL_WIDTH, RESIZED_HEIGHT);
     }
 
     private static void sendLayout(DataOutputStream out, int width, int height) throws IOException {
-        frameHeader(out, 0, 0, 0x451);
+        out.writeShort(0);
+        out.writeShort(1);
+        writeLayoutRectangle(out, width, height);
+    }
+
+    private static void writeLayoutRectangle(DataOutputStream out, int width, int height) throws IOException {
+        writeRectangleHeader(out, 0, 0, 0, 0x451);
         var layout = ByteBuffer.allocate(20);
         layout.putShort(6, (short) width).putShort(8, (short) height).putInt(14, 1);
         out.writeShort(layout.capacity());
@@ -126,7 +153,13 @@ class AppleDisplayFramesE2e {
     private static void frameHeader(DataOutputStream out, int width, int height, int encoding) throws IOException {
         out.writeShort(0);
         out.writeShort(1);
-        out.writeInt(0);
+        writeRectangleHeader(out, 0, width, height, encoding);
+    }
+
+    private static void writeRectangleHeader(DataOutputStream out, int x, int width, int height, int encoding)
+            throws IOException {
+        out.writeShort(x);
+        out.writeShort(0);
         out.writeShort(width);
         out.writeShort(height);
         out.writeInt(encoding);
@@ -137,9 +170,21 @@ class AppleDisplayFramesE2e {
     }
 
     private static final class Frames implements RfbCallbacks {
+        RfbClient client;
         int changedFrames;
+        int activeSamples;
+        int resizedPixel;
+        long activeReceiveNanos;
+
         public void onFrame(DirtyRect dirty) {
-            if (dirty != null) changedFrames++;
+            if (dirty == null) return;
+            changedFrames++;
+            if (client.getWidth() == RESIZED_WIDTH) resizedPixel = client.pixelAt(0, 0);
+            long sample = client.getActiveFrameReceiveNanos$app_debug();
+            if (sample > 0) {
+                activeSamples++;
+                activeReceiveNanos = sample;
+            }
         }
         public void onConnected(String name, int width, int height) {}
         public void onAuthenticated(String method) {}

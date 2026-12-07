@@ -140,32 +140,15 @@ def verify_viewport_pan(pointer_events):
     print("PASS: zoomed desktop follows the touchpad cursor vertically without host scroll events", flush=True)
 
 
-CHINESE_SAMPLE = "远程输入测试"
-
-
-def verify_chinese_send(observed_input):
-    tap("输入并发送到 Mac")
-    adb("shell", "input", "keyevent", "KEYCODE_PASTE")
-    assert find(CHINESE_SAMPLE) is not None, "Android editor did not receive the fixture's Chinese text"
-    start = len(observed_input)
-    tap("发送")
-    deadline = time.monotonic() + 3
-    while len(observed_input) < start + 5 and time.monotonic() < deadline:
-        time.sleep(0.05)
-    messages = observed_input[start:]
-    assert messages[0] == ("clipboard", CHINESE_SAMPLE), messages
-    keys = messages[1:]
-    assert keys[1:3] == [(1, ord("v")), (0, ord("v"))], keys
-    assert keys[0][0] == 1 and keys[3] == (0, keys[0][1]), keys
-    assert find(CHINESE_SAMPLE) is None, "Sent Chinese draft should clear"
-    print("PASS: Chinese text stays intact on the wire and paste follows the clipboard write", flush=True)
-
-
 def verify_draft_recovery(connections, keypresses):
     baseline = len(keypresses)
     tap("展开控制栏")
     tap("系统键盘")
+    tap("改为手动")
+    tap("输入并发送到 Mac")
     adb("shell", "input", "text", "draft")
+    assert wait_find("draft") is not None, "The manually focused editor did not accept the draft"
+    assert len(keypresses) == baseline, "Manual draft was sent before the user submitted it"
     connections[-1].shutdown(socket.SHUT_RDWR)
     assert wait_find("重试", 10) is not None, "Dropping the host connection did not surface the retry overlay"
     tap("重试")
@@ -181,7 +164,8 @@ def verify_draft_recovery(connections, keypresses):
     deadline = time.monotonic() + 2
     while find("draft") is not None and time.monotonic() < deadline:
         time.sleep(0.05)
-    assert find("draft") is None, "The draft field did not clear after the host accepted the text"
+    assert find("draft") is None, "The draft field did not clear after the local write"
+    assert find("已写入连接，请查看远端画面。") is not None
     print("PASS: drafts survive a dropped host, retry delivers them, and the field clears only after delivery", flush=True)
 
 
@@ -283,6 +267,9 @@ def main():
             if find("Got it") is not None:
                 tap("Got it")
             assert find("展开控制栏") is not None
+            assert any(re.fullmatch(r"接收 \d+(?:\.\d+)? [KM]?B/s", node.get("text", "")) for node in nodes()), (
+                "The connection should show receive throughput with the control rail closed"
+            )
             assert update_requests.count(False) == 1, "Unexpected full-frame polling during the session"
             assert True in update_requests, "The client did not request incremental framebuffer updates"
             width, height, pixels = screenshot()
@@ -291,19 +278,24 @@ def main():
             verify_click_feedback(pointer_events)
             tap("展开控制栏")
             tap("系统键盘")
-            assert find("输入并发送到 Mac") is not None
+            assert find("输入即发送") is not None
             ime = adb("shell", "dumpsys", "input_method", capture_output=True).stdout.decode()
             assert re.search(r"mInputShown=true", ime), "Android IME did not show"
             print("PASS: keyboard opens with an active text editor", flush=True)
             adb("shell", "input", "text", "hello")
-            tap("发送")
             deadline = time.monotonic() + 3
-            while len(keypresses) < 5 and time.monotonic() < deadline:
+            while len(observed_input) < 10 and time.monotonic() < deadline:
                 time.sleep(0.05)
             assert keypresses == list(map(ord, "hello")), keypresses
+            assert observed_input == [(down, ord(char)) for char in "hello" for down in (1, 0)], observed_input
+            ime = adb("shell", "dumpsys", "input_method", capture_output=True).stdout.decode()
+            assert re.search(r"mInputShown=true", ime), "Automatic typing dismissed the IME"
+            tap("收起键盘")
             await_text_frame()
             assert update_requests.count(False) == 1, "Text update triggered an unnecessary full-frame request"
-            print("PASS: text reaches the host and the client renders the incremental update", flush=True)
+            print("PASS: committed text sends automatically in order, keeps the IME open and updates incrementally", flush=True)
+            tap("展开控制栏")
+            tap("系统键盘")
             tap("控制键")
             assert find("Esc") is not None, "Control keys are unreachable"
             tap("收起键盘")
@@ -311,8 +303,8 @@ def main():
             tap("更多")
             tap("分辨率")
             assert find("当前画面 800 × 600") is not None
-            assert find("调整主机分辨率需要在连接配置中启用 SSH 隧道。") is not None
-            assert find("Mac 分辨率跟随手机") is None
+            assert find("按手机窗口等比显示，传输保持原始分辨率。") is not None
+            assert find("自动匹配网络") is None
             print("PASS: resolution dialog shows actual size and direct-connection limitation", flush=True)
             tap("关闭")
             verify_viewport_pan(pointer_events)

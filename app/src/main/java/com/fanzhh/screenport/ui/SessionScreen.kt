@@ -117,7 +117,9 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
@@ -128,7 +130,6 @@ import androidx.core.view.WindowInsetsControllerCompat
 import com.fanzhh.screenport.protocol.AuthMode
 import com.fanzhh.screenport.data.SessionMode
 import com.fanzhh.screenport.protocol.KeyModifiers
-import com.fanzhh.screenport.net.SupportedDisplayMode
 import androidx.compose.runtime.withFrameNanos
 import com.fanzhh.screenport.protocol.X11Keys
 import kotlin.math.abs
@@ -223,7 +224,10 @@ fun SessionScreen(
     var keyboardVisible by remember { mutableStateOf(false) }
     var controlKeysVisible by remember { mutableStateOf(false) }
     var shortcutsVisible by remember { mutableStateOf(false) }
-    var inputText by rememberSaveable { mutableStateOf("") }
+    var editor by rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue()) }
+    var automaticText by rememberSaveable { mutableStateOf(true) }
+    var writingText by remember { mutableStateOf(false) }
+    var textFeedback by rememberSaveable { mutableStateOf<String?>(null) }
     val keyboard = LocalSoftwareKeyboardController.current
     val focusManager = LocalFocusManager.current
     var exitConfirmVisible by remember { mutableStateOf(false) }
@@ -237,36 +241,38 @@ fun SessionScreen(
     var sticky by remember { mutableStateOf(KeyModifiers()) }
     val inPip = SessionWindowState.inPip
     var resolutionDialogVisible by remember { mutableStateOf(false) }
-    var manualResolution by remember { mutableStateOf<IntSize?>(null) }
-    var resolutionRequest by remember { mutableStateOf(0) }
+    var manualResolution by rememberSaveable { mutableStateOf<String?>(null) }
     var lastResolutionTarget by remember { mutableStateOf<IntSize?>(null) }
     var viewportSize by remember { mutableStateOf(IntSize.Zero) }
     var canvasSize by remember { mutableStateOf(IntSize.Zero) }
     val imeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
-    val targetResolution = manualResolution ?: if (session.usesVirtualDisplay) {
-        virtualDisplaySize(viewportSize, 1f)
-    } else {
-        viewportSize
+    val resolutions = remember(viewportSize, session.usesVirtualDisplay) {
+        if (session.usesVirtualDisplay) virtualResolutions(viewportSize) else emptyList()
     }
-
+    val distinctResolutions = remember(resolutions) { resolutions.distinctBy { it.size } }
+    val manualSize = resolutions.firstOrNull { it.label == manualResolution }?.size
+    val targetResolution = manualSize ?: distinctResolutions.getOrNull(
+        session.automaticResolutionIndex.coerceAtMost(distinctResolutions.lastIndex),
+    )?.size
     val layoutCanvasSize = if (imeVisible && viewportSize != IntSize.Zero) viewportSize else canvasSize
 
-    LaunchedEffect(session.phase, session.viewOnly, inPip, targetResolution, resolutionRequest) {
+    LaunchedEffect(session, distinctResolutions, manualResolution, inPip) {
+        session.configureAutomaticResolution(if (manualResolution == null && !inPip) distinctResolutions.size else 0)
+    }
+    LaunchedEffect(session.phase, inPip, targetResolution) {
         if (session.phase != SessionPhase.CONNECTED) {
             lastResolutionTarget = null
             return@LaunchedEffect
         }
-        if (!session.profile.sshEnabled || session.viewOnly || inPip ||
-            targetResolution.width <= 0 || targetResolution.height <= 0 || targetResolution == lastResolutionTarget
-        ) return@LaunchedEffect
+        if (inPip || targetResolution == null || targetResolution == lastResolutionTarget) return@LaunchedEffect
         delay(350)
         try {
-            session.adaptMacDisplay(targetResolution.width, targetResolution.height)
+            session.resizeVirtualDisplay(targetResolution)
             lastResolutionTarget = targetResolution
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: Exception) {
-            Toast.makeText(context, failure.message ?: "无法调整 Mac 分辨率", Toast.LENGTH_LONG).show()
+            Toast.makeText(context, failure.message ?: "无法调整虚拟显示器分辨率", Toast.LENGTH_LONG).show()
         }
     }
 
@@ -331,25 +337,60 @@ fun SessionScreen(
     }
 
     fun closeKeyboard() {
+        if (automaticText && editor.composition != null) {
+            automaticText = false
+            editor = editor.copy(composition = null)
+        }
         keyboard?.hide()
         focusManager.clearFocus()
         keyboardVisible = false
     }
 
-    /** Sends keep the draft editable until the host confirms the write. */
-    fun draftListener(draft: String) = object : SessionViewModel.TextSendListener {
-        override fun onTextSent() {
-            // Release only the accepted draft; anything typed on top of it stays.
-            inputText = inputText.removePrefix(draft)
-        }
-
-        override fun onTextFailure(message: String) {
-            if (inputText.isEmpty()) inputText = draft
-            Toast.makeText(context, message, Toast.LENGTH_LONG).show()
+    fun sendEditorText(typeOnly: Boolean = false) {
+        if (writingText || editor.text.isEmpty() || editor.composition != null) return
+        // Keep the submitted prefix separate from new edits while it is being written.
+        var end = editor.text.length.coerceAtMost(4000)
+        if (end < editor.text.length && Character.isHighSurrogate(editor.text[end - 1])) end--
+        val submitted = editor.text.substring(0, end)
+        val remainder = editor.text.substring(end)
+        val dispatchedAutomatically = automaticText
+        if (dispatchedAutomatically) editor = TextFieldValue(remainder, TextRange(remainder.length))
+        writingText = true
+        textFeedback = null
+        session.sendText(submitted, typeOnly) { error ->
+            writingText = false
+            if (error != null) {
+                if (dispatchedAutomatically) {
+                    val restored = submitted + editor.text
+                    editor = TextFieldValue(restored, TextRange(restored.length))
+                    automaticText = false
+                }
+                textFeedback = error
+            } else if (!dispatchedAutomatically) {
+                editor = TextFieldValue(remainder, TextRange(remainder.length))
+                textFeedback = "已写入连接，请查看远端画面。"
+                keyboard?.hide()
+                focusManager.clearFocus()
+            }
         }
     }
 
+    val hasCommittedText = editor.text.isNotEmpty() && editor.composition == null
+    LaunchedEffect(automaticText, hasCommittedText, writingText, session.phase, session.viewOnly) {
+        if (!automaticText || !hasCommittedText || writingText || session.phase != SessionPhase.CONNECTED ||
+            session.viewOnly
+        ) return@LaunchedEffect
+        // Collect nearby commits into a single write, including one SSH paste for a burst of Chinese text.
+        delay(160)
+        if (automaticText && session.phase == SessionPhase.CONNECTED && !session.viewOnly) sendEditorText()
+    }
+
     LaunchedEffect(session.phase, session.viewOnly, inPip) {
+        if (session.phase == SessionPhase.ERROR && automaticText && editor.text.isNotEmpty()) {
+            automaticText = false
+            editor = editor.copy(composition = null)
+            textFeedback = "连接已断开，草稿已保留。"
+        }
         if (keyboardVisible && (session.phase != SessionPhase.CONNECTED || session.viewOnly || inPip)) {
             closeKeyboard()
         }
@@ -404,6 +445,19 @@ fun SessionScreen(
                     .onPreviewKeyEvent { event -> session.handleHardwareKey(event.nativeKeyEvent) }
                     .focusable(),
             )
+
+            if (session.phase == SessionPhase.CONNECTED) {
+                Text(
+                    "接收 ${formatRate(session.bytesPerSecond)}",
+                    modifier = Modifier.align(Alignment.TopStart)
+                        .statusBarsPadding()
+                        .padding(start = 8.dp, top = 6.dp)
+                        .background(Color.Black.copy(alpha = 0.45f), RoundedCornerShape(4.dp))
+                        .padding(horizontal = 5.dp, vertical = 2.dp),
+                    color = Color.White.copy(alpha = 0.66f),
+                    style = MaterialTheme.typography.labelSmall,
+                )
+            }
 
             if (!inPip && keyboardVisible && !session.viewOnly && session.phase == SessionPhase.CONNECTED) {
                 val inputFocus = remember { FocusRequester() }
@@ -505,30 +559,22 @@ fun SessionScreen(
                             )
                         }
                         RemoteTextInput(
-                            text = inputText,
+                            value = editor,
+                            automatic = automaticText,
+                            writing = writingText,
+                            feedback = textFeedback,
+                            onValueChange = {
+                                if (automaticText || !writingText) editor = it
+                            },
+                            onChangeMode = {
+                                automaticText = !automaticText
+                                if (!automaticText) editor = editor.copy(composition = null)
+                                textFeedback = null
+                            },
                             showTypeAction = !imeVisible,
-                            onTextChange = { inputText = it.take(4000) },
                             focusRequester = inputFocus,
-                            onSend = {
-                                val draft = inputText
-                                if (draft.isNotEmpty()) {
-                                    val sent = session.sendText(draft, draftListener(draft))
-                                    if (sent) {
-                                        keyboard?.hide()
-                                        focusManager.clearFocus()
-                                    }
-                                }
-                            },
-                            onType = {
-                                val draft = inputText
-                                if (draft.isNotEmpty()) {
-                                    val queued = session.typeText(draft, draftListener(draft))
-                                    if (queued) {
-                                        keyboard?.hide()
-                                        focusManager.clearFocus()
-                                    }
-                                }
-                            },
+                            onSend = { sendEditorText() },
+                            onType = { sendEditorText(typeOnly = true) },
                         )
                     }
                 }
@@ -854,6 +900,7 @@ fun SessionScreen(
 
             SessionPhase.ERROR -> ErrorOverlay(
                 session = session,
+                hasTextDraft = editor.text.isNotEmpty(),
                 onRetry = { session.retry() },
                 onBack = { onExit() },
             )
@@ -865,14 +912,12 @@ fun SessionScreen(
     if (resolutionDialogVisible && !inPip && session.phase == SessionPhase.CONNECTED) {
         DisplayResolutionDialog(
             session = session,
-            manualResolution = manualResolution,
-            viewportSize = viewportSize,
+            presets = distinctResolutions,
+            manualSize = manualSize,
             onDismiss = { resolutionDialogVisible = false },
-            onSelect = { size ->
+            onSelect = { label ->
                 resolutionDialogVisible = false
-                manualResolution = size
-                lastResolutionTarget = null
-                resolutionRequest++
+                manualResolution = label
             },
         )
     }
@@ -923,54 +968,14 @@ fun SessionScreen(
     }
 }
 
-private val VirtualResolutionScales = listOf(1f, 0.75f, 0.5f)
-
-private fun virtualDisplaySize(window: IntSize, scale: Float): IntSize {
-    if (window.width <= 0 || window.height <= 0) return IntSize.Zero
-    val minimum = maxOf(800f / window.width, 600f / window.height)
-    val maximum = minOf(3840f / window.width, 3840f / window.height)
-    if (minimum > maximum) return IntSize.Zero
-    val fit = (minOf(1f, maximum) * scale).coerceIn(minimum, maximum)
-    return IntSize((window.width * fit).roundToInt(), (window.height * fit).roundToInt())
-}
-
-private fun sameAspectModes(modes: List<SupportedDisplayMode>): List<SupportedDisplayMode> {
-    val current = modes.firstOrNull { it.current } ?: return emptyList()
-    return modes.filter { mode ->
-        val expectedWidth = mode.height.toDouble() * current.width / current.height
-        abs(mode.width - expectedWidth) <= 1.0
-    }
-}
-
 @Composable
 private fun DisplayResolutionDialog(
     session: SessionViewModel,
-    manualResolution: IntSize?,
-    viewportSize: IntSize,
+    presets: List<VirtualResolution>,
+    manualSize: IntSize?,
     onDismiss: () -> Unit,
-    onSelect: (IntSize?) -> Unit,
+    onSelect: (String?) -> Unit,
 ) {
-    val canResize = session.profile.sshEnabled && !session.viewOnly
-    val virtual = session.usesVirtualDisplay
-    var modes by remember { mutableStateOf<List<SupportedDisplayMode>?>(null) }
-    var error by remember { mutableStateOf<String?>(null) }
-    val virtualPresets = remember(viewportSize) {
-        VirtualResolutionScales.map { virtualDisplaySize(viewportSize, it) }
-            .filter { it != IntSize.Zero }
-            .distinct()
-    }
-
-    LaunchedEffect(canResize, virtual) {
-        if (!canResize || virtual) return@LaunchedEffect
-        try {
-            modes = sameAspectModes(session.supportedDisplayModes())
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (failure: Exception) {
-            error = failure.message ?: "无法读取 Mac 支持的分辨率"
-        }
-    }
-
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("分辨率") },
@@ -980,38 +985,25 @@ private fun DisplayResolutionDialog(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Text("当前画面 ${session.remoteWidth} × ${session.remoteHeight}")
-                when {
-                    !session.profile.sshEnabled -> Text("调整主机分辨率需要在连接配置中启用 SSH 隧道。")
-                    session.viewOnly -> Text("退出观察模式后可调整分辨率。")
-                    virtual -> {
-                        if (virtualPresets.isEmpty()) {
-                            Text("无法确定手机窗口尺寸，请稍后重试。")
-                        } else {
-                            virtualPresets.forEach { size ->
-                                PopupToggle(
-                                    label = "${size.width} × ${size.height}",
-                                    icon = Icons.Rounded.FitScreen,
-                                    active = size.width == session.remoteWidth && size.height == session.remoteHeight,
-                                    onClick = { onSelect(size) },
-                                )
-                            }
-                        }
-                    }
-                    error != null -> Text(error.orEmpty(), color = Danger)
-                    modes == null -> Text("正在读取 Mac 支持的分辨率…")
-                    modes.orEmpty().size <= 1 -> Text("Mac 没有其他同宽高比的分辨率档位。")
-                    else -> modes.orEmpty().forEach { mode ->
-                        val size = IntSize(mode.width, mode.height)
+                if (!session.usesVirtualDisplay) {
+                    Text("按手机窗口等比显示，传输保持原始分辨率。")
+                } else if (presets.isEmpty()) {
+                    Text("手机窗口比例超出虚拟屏可选尺寸。")
+                } else {
+                    PopupToggle(
+                        label = "自动匹配网络",
+                        icon = Icons.Rounded.FitScreen,
+                        active = manualSize == null,
+                        onClick = { onSelect(null) },
+                    )
+                    presets.forEach { (label, size) ->
                         PopupToggle(
-                            label = "${mode.width} × ${mode.height}",
+                            label = "$label · ${size.width} × ${size.height}",
                             icon = Icons.Rounded.FitScreen,
-                            active = mode.current,
-                            onClick = { onSelect(size) },
+                            active = size == manualSize,
+                            onClick = { onSelect(label) },
                         )
                     }
-                }
-                if (canResize && manualResolution != null) {
-                    TextButton(onClick = { onSelect(null) }) { Text("恢复自动匹配") }
                 }
             }
         },
@@ -1522,7 +1514,7 @@ private fun ConnectingOverlay(session: SessionViewModel, onCancel: () -> Unit) {
 }
 
 @Composable
-private fun ErrorOverlay(session: SessionViewModel, onRetry: () -> Unit, onBack: () -> Unit) {
+private fun ErrorOverlay(session: SessionViewModel, hasTextDraft: Boolean, onRetry: () -> Unit, onBack: () -> Unit) {
     Box(
         Modifier
             .fillMaxSize()
@@ -1561,6 +1553,9 @@ private fun ErrorOverlay(session: SessionViewModel, onRetry: () -> Unit, onBack:
                 style = MaterialTheme.typography.bodyMedium,
                 color = TextSecondary,
             )
+            if (hasTextDraft) {
+                Text("文字草稿已保留，重连后可继续编辑或发送。", color = TextSecondary)
+            }
             Spacer(Modifier.height(22.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 OutlinedButton(
@@ -1586,9 +1581,13 @@ private fun ErrorOverlay(session: SessionViewModel, onRetry: () -> Unit, onBack:
 
 @Composable
 private fun RemoteTextInput(
-    text: String,
+    value: TextFieldValue,
+    automatic: Boolean,
+    writing: Boolean,
+    feedback: String?,
+    onValueChange: (TextFieldValue) -> Unit,
+    onChangeMode: () -> Unit,
     showTypeAction: Boolean,
-    onTextChange: (String) -> Unit,
     focusRequester: FocusRequester,
     onSend: () -> Unit,
     onType: () -> Unit,
@@ -1598,13 +1597,14 @@ private fun RemoteTextInput(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         OutlinedTextField(
-            value = text,
-            onValueChange = onTextChange,
+            value = value,
+            onValueChange = onValueChange,
             modifier = Modifier.weight(1f).focusRequester(focusRequester),
-            placeholder = { Text("输入并发送到 Mac", color = TextTertiary) },
+            placeholder = { Text(if (automatic) "输入即发送" else "输入并发送到 Mac", color = TextTertiary) },
             singleLine = true,
-            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-            keyboardActions = KeyboardActions(onSend = { onSend() }),
+            readOnly = !automatic && writing,
+            keyboardOptions = KeyboardOptions(autoCorrectEnabled = !automatic, imeAction = ImeAction.Send),
+            keyboardActions = KeyboardActions(onSend = { if (!automatic) onSend() }),
             colors = OutlinedTextFieldDefaults.colors(
                 focusedTextColor = TextPrimary,
                 unfocusedTextColor = TextPrimary,
@@ -1613,10 +1613,29 @@ private fun RemoteTextInput(
                 cursorColor = Accent,
             ),
         )
-        TextButton(onClick = onSend, enabled = text.isNotEmpty()) { Text("发送") }
+        if (!automatic) {
+            TextButton(onClick = onSend, enabled = !writing && value.text.isNotEmpty() && value.composition == null) {
+                Text("发送")
+            }
+        }
     }
-    if (showTypeAction && text.isNotEmpty()) {
-        TextButton(onClick = onType) { Text("逐字键入") }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        TextButton(onClick = onChangeMode, enabled = !writing && (automatic || value.text.isEmpty())) {
+            Text(if (automatic) "改为手动" else "开启即时输入")
+        }
+        if (automatic && writing) {
+            Text("正在写入连接…", color = TextSecondary, style = MaterialTheme.typography.labelSmall)
+        }
+        if (!automatic && showTypeAction && value.text.isNotEmpty()) {
+            TextButton(onClick = onType, enabled = !writing && value.composition == null) { Text("逐字键入") }
+        }
+    }
+    if (!automatic && (writing || feedback != null)) {
+        Text(
+            if (writing) "正在写入连接…" else feedback.orEmpty(),
+            color = TextSecondary,
+            style = MaterialTheme.typography.labelSmall,
+        )
     }
 }
 

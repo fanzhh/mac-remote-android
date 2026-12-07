@@ -19,7 +19,7 @@ class CountingInputStream(private val delegate: InputStream) : InputStream() {
         return n
     }
 
-    override fun skip(n: Long): Long = delegate.skip(n)
+    override fun skip(n: Long): Long = delegate.skip(n).also { bytesRead.addAndGet(it) }
 
     override fun available(): Int = delegate.available()
 

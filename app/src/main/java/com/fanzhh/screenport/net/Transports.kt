@@ -8,7 +8,6 @@ import com.fanzhh.screenport.data.SshAuth
 import net.schmizz.sshj.SSHClient
 import net.schmizz.sshj.connection.channel.direct.LocalPortForwarder
 import net.schmizz.sshj.connection.channel.direct.Parameters
-import net.schmizz.sshj.connection.channel.direct.Session
 import net.schmizz.sshj.common.DisconnectReason
 import net.schmizz.sshj.transport.TransportException
 import net.schmizz.sshj.transport.verification.HostKeyVerifier
@@ -65,9 +64,8 @@ class SshTransport(
     private val cacheDir: File,
 ) : RfbTransport {
     @Volatile private var ssh: SSHClient? = null
-    private val displaySessionLock = Any()
+    private val transportLock = Any()
     private var closed = false
-    private var displaySession: MacDisplaySession? = null
     private var forwarder: LocalPortForwarder? = null
     private var serverSocket: ServerSocket? = null
     private var targetSocket: Socket? = null
@@ -85,7 +83,7 @@ class SshTransport(
         client.timeout = CONNECT_TIMEOUT_MS
         client.transport.timeoutMs = CONNECT_TIMEOUT_MS
         client.addHostKeyVerifier(tofuVerifier(host, port))
-        synchronized(displaySessionLock) {
+        synchronized(transportLock) {
             ensureOpen()
             ssh = client
         }
@@ -122,7 +120,7 @@ class SshTransport(
         client.socket.soTimeout = 0
 
         val loopback = InetAddress.getByName("127.0.0.1")
-        synchronized(displaySessionLock) {
+        synchronized(transportLock) {
             ensureOpen()
             client.connection.keepAlive.apply {
                 keepAliveInterval = 20
@@ -189,81 +187,6 @@ class SshTransport(
         }
     }
 
-    private fun runDisplayPlacer(client: SSHClient, arguments: String): String {
-        val displayplacer = "PATH=/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin LC_ALL=C displayplacer"
-        return client.startSession().use { session ->
-            val command = session.exec("$displayplacer $arguments")
-            command.join(10, TimeUnit.SECONDS)
-            command.close()
-            when (command.exitStatus) {
-                0 -> command.inputStream.bufferedReader().readText()
-                127 -> throw IOException("请先在 Mac 上运行 brew install displayplacer")
-                null -> throw IOException("等待 Mac 调整分辨率超时")
-                else -> throw IOException("Mac 无法调整分辨率，请确认当前用户已登录桌面")
-            }
-        }
-    }
-
-    internal fun querySupportedMacDisplayModes(): List<SupportedDisplayMode> {
-        val client = ssh ?: throw IOException("SSH 已断开")
-        return listSupportedDisplayModes(runDisplayPlacer(client, "list"))
-    }
-
-    internal fun adaptMacDisplay(width: Int, height: Int): Pair<Int, Int> {
-        val client = ssh ?: throw IOException("SSH 已断开")
-        val initialListing = runDisplayPlacer(client, "list")
-        val adjustment = selectMacDisplayMode(initialListing, width, height)
-            ?: return currentMacDisplaySize(initialListing)
-        val existing = synchronized(displaySessionLock) { displaySession }
-        val active = existing ?: openDisplaySession(client, adjustment)
-        active.apply(adjustment)
-        val afterListing = runDisplayPlacer(client, "list")
-        if (selectMacDisplayMode(afterListing, width, height) != null) {
-            throw IOException("Mac 未应用目标分辨率，请检查显示器支持的模式")
-        }
-        return currentMacDisplaySize(afterListing)
-    }
-
-    private fun openDisplaySession(
-        client: SSHClient,
-        adjustment: MacDisplayAdjustment,
-    ): MacDisplaySession {
-        val channel = client.startSession()
-        try {
-            val command = channel.exec(adjustment.sessionCommand())
-            return synchronized(displaySessionLock) {
-                if (ssh !== client) throw IOException("SSH 已断开")
-                MacDisplaySession(command, adjustment).also { displaySession = it }
-            }
-        } catch (failure: Exception) {
-            runCatching { channel.close() }
-            throw failure
-        }
-    }
-
-    private class MacDisplaySession(
-        private val command: Session.Command,
-        private val original: MacDisplayAdjustment,
-    ) {
-        private val replies = command.inputStream.bufferedReader()
-
-        fun apply(adjustment: MacDisplayAdjustment) {
-            if (adjustment.displayId != original.displayId || adjustment.rotation != original.rotation) {
-                throw IOException("Mac 的显示器配置已变化，请重新连接后再调整")
-            }
-            command.outputStream.write("${adjustment.targetMode}\n".toByteArray(Charsets.US_ASCII))
-            command.outputStream.flush()
-            if (replies.readLine() != "ok") {
-                throw IOException("Mac 无法调整分辨率，请确认当前用户已登录桌面")
-            }
-        }
-
-        fun finish() {
-            command.outputStream.close()
-            command.join(5, TimeUnit.SECONDS)
-        }
-    }
-
     private fun tofuVerifier(host: String, port: Int): HostKeyVerifier {
         return object : HostKeyVerifier {
             override fun verify(hostname: String, port: Int, key: PublicKey): Boolean {
@@ -286,7 +209,7 @@ class SshTransport(
     }
 
     override fun close() {
-        val (client, activeDisplay) = synchronized(displaySessionLock) {
+        val client = synchronized(transportLock) {
             if (closed) return
             closed = true
             runCatching { targetSocket?.close() }
@@ -295,14 +218,10 @@ class SshTransport(
             targetSocket = null
             forwarder = null
             serverSocket = null
-            (ssh to displaySession).also {
-                ssh = null
-                displaySession = null
-            }
+            ssh.also { ssh = null }
         }
         if (client != null) {
-            if (activeDisplay == null) runCatching { client.socket?.close() }
-            else runCatching { activeDisplay.finish() }
+            runCatching { client.socket?.close() }
             runCatching { client.disconnect() }
         }
     }
