@@ -3,6 +3,7 @@ package com.fanzhh.screenport.ui
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
+import android.content.Intent
 import android.view.WindowManager
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
@@ -61,6 +62,7 @@ import androidx.compose.material.icons.rounded.DragIndicator
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.PictureInPictureAlt
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.TextFields
 import androidx.compose.material.icons.rounded.TouchApp
 import androidx.compose.material.icons.rounded.Visibility
@@ -124,6 +126,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.core.content.FileProvider
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -143,12 +146,17 @@ private class ViewTransform {
 
     val isZoomed: Boolean get() = zoom > 1f
 
-    fun viewport(bounds: IntSize, desktop: IntSize, fitBounds: IntSize = bounds) =
-        RemoteViewport(bounds, desktop, zoom, pan, fitBounds)
+    fun viewport(bounds: IntSize, desktop: IntSize, fitBounds: IntSize = bounds, shift: Offset = Offset.Zero) =
+        RemoteViewport(bounds, desktop, zoom, pan, fitBounds, shift)
 
     fun followVerticalEdge(viewport: RemoteViewport, cursorY: Float, movement: Float, edge: Float) {
         val adjustment = viewport.edgePanY(cursorY, movement, edge)
         if (adjustment != 0f) pan = viewport.pan + Offset(0f, adjustment)
+    }
+
+    fun followHorizontalEdge(viewport: RemoteViewport, cursorX: Float, movement: Float, edge: Float) {
+        val adjustment = viewport.edgePanX(cursorX, movement, edge)
+        if (adjustment != 0f) pan = viewport.pan + Offset(adjustment, 0f)
     }
 
     fun reset() {
@@ -156,13 +164,21 @@ private class ViewTransform {
         pan = Offset.Zero
     }
 
-    fun change(bounds: IntSize, desktop: IntSize, anchor: Offset, delta: Offset, factor: Float, fitBounds: IntSize = bounds) {
-        val current = viewport(bounds, desktop, fitBounds)
+    fun change(
+        bounds: IntSize,
+        desktop: IntSize,
+        anchor: Offset,
+        delta: Offset,
+        factor: Float,
+        fitBounds: IntSize = bounds,
+        shift: Offset = Offset.Zero,
+    ) {
+        val current = viewport(bounds, desktop, fitBounds, shift)
         if (current.scale <= 0f) return
         val nextZoom = (zoom * factor).coerceIn(1f, 6f)
         val center = Offset(bounds.width / 2f, bounds.height / 2f)
         val nextPan = anchor - center + delta - (anchor - center - current.pan) * (nextZoom / zoom)
-        pan = RemoteViewport(bounds, desktop, nextZoom, nextPan, fitBounds).pan
+        pan = RemoteViewport(bounds, desktop, nextZoom, nextPan, fitBounds, shift).pan
         zoom = nextZoom
     }
 }
@@ -173,6 +189,7 @@ internal class RemoteViewport(
     zoom: Float,
     offset: Offset,
     fitBounds: IntSize = bounds,
+    shift: Offset = Offset.Zero,
 ) {
     val scale = if (desktop.width > 0 && desktop.height > 0 && bounds.width > 0 && bounds.height > 0) {
         min(fitBounds.width.toFloat() / desktop.width, fitBounds.height.toFloat() / desktop.height) * zoom
@@ -184,7 +201,7 @@ internal class RemoteViewport(
     private val maxX = ((width - bounds.width) / 2f).coerceAtLeast(0f)
     private val maxY = ((height - bounds.height) / 2f).coerceAtLeast(0f)
     val pan = Offset(offset.x.coerceIn(-maxX, maxX), offset.y.coerceIn(-maxY, maxY))
-    val origin = Offset((bounds.width - width) / 2f, (bounds.height - height) / 2f) + pan
+    val origin = Offset((bounds.width - width) / 2f, (bounds.height - height) / 2f) + pan + shift
 
     fun edgePanY(cursorY: Float, movement: Float, edge: Float): Float {
         if (maxY == 0f) return 0f
@@ -196,6 +213,18 @@ internal class RemoteViewport(
             else -> pan.y
         }
         return target.coerceIn(-maxY, maxY) - pan.y
+    }
+
+    fun edgePanX(cursorX: Float, movement: Float, edge: Float): Float {
+        if (maxX == 0f) return 0f
+        val margin = edge.coerceAtMost(bounds.width / 3f)
+        val x = origin.x + cursorX * scale
+        val target = when {
+            movement < 0f && x < margin -> pan.x + margin - x
+            movement > 0f && x > bounds.width - margin -> pan.x + bounds.width - margin - x
+            else -> pan.x
+        }
+        return target.coerceIn(-maxX, maxX) - pan.x
     }
 
     fun toRemote(position: Offset, clamp: Boolean = false): Offset? {
@@ -251,9 +280,10 @@ fun SessionScreen(
     }
     val distinctResolutions = remember(resolutions) { resolutions.distinctBy { it.size } }
     val manualSize = resolutions.firstOrNull { it.label == manualResolution }?.size
-    val targetResolution = manualSize ?: distinctResolutions.getOrNull(
-        session.automaticResolutionIndex.coerceAtMost(distinctResolutions.lastIndex),
-    )?.size
+    val automaticIndex = session.automaticResolutionIndex.let {
+        if (it < 0) distinctResolutions.lastIndex else it.coerceAtMost(distinctResolutions.lastIndex)
+    }
+    val targetResolution = manualSize ?: distinctResolutions.getOrNull(automaticIndex)?.size
     val layoutCanvasSize = if (imeVisible && viewportSize != IntSize.Zero) viewportSize else canvasSize
 
     LaunchedEffect(session, distinctResolutions, manualResolution, inPip) {
@@ -437,8 +467,14 @@ fun SessionScreen(
                     if (!imeVisible) focusRequester.requestFocus()
                 },
                 layoutBounds = if (imeVisible) layoutCanvasSize else IntSize.Zero,
+                verticalShift = if (imeVisible) {
+                    WindowInsets.ime.getBottom(LocalDensity.current) + kbPanelSize.height + with(LocalDensity.current) {
+                        8.dp.roundToPx()
+                    }
+                } else {
+                    0
+                },
                 modifier = Modifier.fillMaxSize()
-                    .imePadding()
                     .clipToBounds()
                     .onSizeChanged { canvasSize = it }
                     .focusRequester(focusRequester)
@@ -752,6 +788,11 @@ fun SessionScreen(
                                 closeKeyboard()
                                 resolutionDialogVisible = true
                             }
+                            PopupAction("分享日志", Icons.Rounded.Share) {
+                                railPopup = null
+                                railExpanded = false
+                                shareDiagnostics(context, session)
+                            }
                             if (session.profile.appleVirtualDisplay) {
                                 Text(
                                     text = "虚拟显示器 ${session.remoteWidth}×${session.remoteHeight}\n" +
@@ -991,7 +1032,7 @@ private fun DisplayResolutionDialog(
                     Text("手机窗口比例超出虚拟屏可选尺寸。")
                 } else {
                     PopupToggle(
-                        label = "自动匹配网络",
+                        label = "自动匹配网络（默认 33.3%）",
                         icon = Icons.Rounded.FitScreen,
                         active = manualSize == null,
                         onClick = { onSelect(null) },
@@ -1024,25 +1065,28 @@ private fun RemoteCanvas(
     transform: ViewTransform,
     onGestureStart: () -> Unit,
     layoutBounds: IntSize,
+    verticalShift: Int = 0,
     modifier: Modifier = Modifier,
 ) {
     val connected = session.phase == SessionPhase.CONNECTED
     val desktop = IntSize(session.remoteWidth, session.remoteHeight)
     val dismissControls by rememberUpdatedState(onGestureStart)
     val click = session.lastPointerClick
+    // Kept from the old IME layout: the keyboard no longer shrinks the picture;
+    // it shifts the unchanged-scale image up so the Mac's bottom stays visible.
     val imeShrunk = layoutBounds != IntSize.Zero && layoutBounds.height > 0
+    val imeShift = if (imeShrunk && verticalShift > 0) Offset(0f, -verticalShift.toFloat()) else Offset.Zero
     val clickProgress = remember(click) { Animatable(0f) }
     LaunchedEffect(click) {
         if (click != null) clickProgress.animateTo(1f, tween(durationMillis = 440))
     }
 
     Canvas(
-        modifier.pointerInput(mode, viewOnly, connected, desktop, layoutBounds) {
+        modifier.pointerInput(mode, viewOnly, connected, desktop, layoutBounds, imeShift) {
             if (!connected || desktop.width <= 0 || desktop.height <= 0) return@pointerInput
             val direct = mode == SessionMode.DIRECT
 
-            fun fitBounds() = if (imeShrunk) layoutBounds else size
-            fun viewport() = transform.viewport(size, desktop, fitBounds())
+            fun viewport() = transform.viewport(size, desktop, size, imeShift)
 
             fun click(position: Offset, button: Int) {
                 if (viewOnly) return
@@ -1107,14 +1151,14 @@ private fun RemoteCanvas(
                                     else -> MultiTouch.SCROLL
                                 }
                                 if (multiTouch == MultiTouch.TRANSFORM && anchor != Offset.Unspecified) {
-                                    transform.change(size, desktop, anchor - (pendingPan - pan), pendingPan, pendingZoom, fitBounds())
+                                    transform.change(size, desktop, anchor - (pendingPan - pan), pendingPan, pendingZoom, size, imeShift)
                                 }
                                 if (multiTouch == MultiTouch.SCROLL) {
                                     val remote = viewport().toRemote(multiOrigin)
                                     session.scroll(pendingPan.y, remote?.x ?: session.cursorX, remote?.y ?: session.cursorY)
                                 }
                             } else if (multiTouch == MultiTouch.TRANSFORM && anchor != Offset.Unspecified) {
-                                transform.change(size, desktop, anchor, pan, zoom, fitBounds())
+                                transform.change(size, desktop, anchor, pan, zoom, size, imeShift)
                             } else if (multiTouch == MultiTouch.SCROLL) {
                                 val remote = viewport().toRemote(event.calculateCentroid())
                                 session.scroll(pan.y, remote?.x ?: session.cursorX, remote?.y ?: session.cursorY)
@@ -1126,11 +1170,12 @@ private fun RemoteCanvas(
                             moved = moved || travel.getDistance() > slop
                             if (moved) {
                                 when {
-                                    viewOnly -> transform.change(size, desktop, change.previousPosition, delta, 1f, fitBounds())
+                                    viewOnly -> transform.change(size, desktop, change.previousPosition, delta, 1f, size, imeShift)
                                     !direct -> {
                                         val display = viewport()
                                         session.touchpadMove(delta.x, delta.y, display.width)
                                         transform.followVerticalEdge(display, session.cursorY, delta.y, 32.dp.toPx())
+                                        transform.followHorizontalEdge(display, session.cursorX, delta.x, 32.dp.toPx())
                                     }
                                     downRemote != null -> {
                                         if (!dragging) {
@@ -1165,7 +1210,7 @@ private fun RemoteCanvas(
         val bitmap = session.bitmap ?: return@Canvas
         val bounds = IntSize(size.width.roundToInt(), size.height.roundToInt())
         val bitmapSize = IntSize(bitmap.width, bitmap.height)
-        val display = transform.viewport(bounds, bitmapSize, if (imeShrunk) layoutBounds else bounds)
+        val display = transform.viewport(bounds, bitmapSize, bounds, imeShift)
         if (display.scale <= 0f) return@Canvas
         synchronized(session.bitmapLock) {
             drawImage(
@@ -1710,6 +1755,25 @@ private fun ShortcutsSheet(onShortcut: (Int, KeyModifiers) -> Unit) {
                 }
             }
         }
+    }
+}
+
+private fun shareDiagnostics(context: Context, session: SessionViewModel) {
+    val file = java.io.File(context.cacheDir, "screenport-diagnostics.txt")
+    val text = runCatching { session.writeDiagnostics(file) }.getOrElse { failure ->
+        Toast.makeText(context, failure.message ?: "无法写入诊断日志", Toast.LENGTH_LONG).show()
+        return
+    }
+    val share = Intent(Intent.ACTION_SEND).apply {
+        type = "text/plain"
+        putExtra(Intent.EXTRA_TEXT, text)
+        putExtra(Intent.EXTRA_STREAM, FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file))
+        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    }
+    runCatching {
+        context.startActivity(Intent.createChooser(share, "分享诊断日志").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    }.onFailure {
+        Toast.makeText(context, "没有可用的分享应用，日志已写入 cache/screenport-diagnostics.txt", Toast.LENGTH_LONG).show()
     }
 }
 

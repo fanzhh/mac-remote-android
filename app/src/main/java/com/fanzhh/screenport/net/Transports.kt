@@ -8,6 +8,7 @@ import com.fanzhh.screenport.data.SshAuth
 import net.schmizz.sshj.SSHClient
 import net.schmizz.sshj.connection.channel.direct.LocalPortForwarder
 import net.schmizz.sshj.connection.channel.direct.Parameters
+import net.schmizz.sshj.connection.channel.direct.Session
 import net.schmizz.sshj.common.DisconnectReason
 import net.schmizz.sshj.transport.TransportException
 import net.schmizz.sshj.transport.verification.HostKeyVerifier
@@ -177,13 +178,51 @@ class SshTransport(
         }
     }
 
+    /**
+     * Writes UTF-8 text to the Mac pasteboard. The whole operation has a hard
+     * [CLIPBOARD_TIMEOUT_MS] cap so a wedged SSH channel can never pin the
+     * caller (the session input thread) indefinitely.
+     */
     internal fun copyTextToMac(text: String) {
         val client = ssh ?: throw IOException("SSH 已断开")
-        client.startSession().use { session ->
-            val command = session.exec("LC_ALL=en_US.UTF-8 /usr/bin/pbcopy")
-            command.outputStream.use { it.write(text.toByteArray(Charsets.UTF_8)) }
-            command.join(8, TimeUnit.SECONDS)
-            if (command.exitStatus != 0) throw IOException("Mac 剪贴板写入失败")
+        val bytes = text.toByteArray(Charsets.UTF_8)
+        var session: Session? = null
+        var command: Session.Command? = null
+        var failure: Throwable? = null
+        val worker = Thread({
+            try {
+                val opened = client.startSession()
+                session = opened
+                val running = opened.exec("LC_ALL=en_US.UTF-8 /usr/bin/pbcopy")
+                command = running
+                running.outputStream.use { it.write(bytes) }
+                running.join(8, TimeUnit.SECONDS)
+                if (running.exitStatus != 0) throw IOException("Mac 剪贴板写入失败")
+            } catch (error: Throwable) {
+                failure = error
+            }
+        }, "screenport-pbcopy").apply { isDaemon = true }
+        val started = System.nanoTime()
+        worker.start()
+        worker.join(CLIPBOARD_TIMEOUT_MS)
+        val elapsed = (System.nanoTime() - started) / 1_000_000
+        if (worker.isAlive) {
+            runCatching { command?.close() }
+            runCatching { session?.close() }
+            worker.interrupt()
+            Log.w("ScreenPortTiming", "ssh clipboard timeout after ${elapsed}ms len=${text.length}")
+            throw IOException("SSH 剪贴板写入超时（10 秒），已停止等待")
+        }
+        val error = failure
+        Log.d(
+            "ScreenPortTiming",
+            "ssh clipboard ${if (error == null) "ok" else "failed"} in ${elapsed}ms len=${text.length}" +
+                (error?.message?.let { ": $it" } ?: ""),
+        )
+        when (error) {
+            null -> Unit
+            is IOException -> throw error
+            else -> throw IOException("Mac 剪贴板写入失败", error)
         }
     }
 
@@ -228,6 +267,7 @@ class SshTransport(
 
     companion object {
         private const val CONNECT_TIMEOUT_MS = 15_000
+        private const val CLIPBOARD_TIMEOUT_MS = 10_000L
     }
 }
 

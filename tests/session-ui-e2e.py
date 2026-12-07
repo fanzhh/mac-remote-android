@@ -111,6 +111,29 @@ def has_text_marker(frame):
     return green > 180 and green - max(red, blue) > 100
 
 
+def red_rows(frame, x):
+    width, height, pixels = frame
+    rows = []
+    for y in range(height):
+        i = (y * width + x) * 4
+        red, green, blue = pixels[i:i + 3]
+        if red > 170 and green < 90 and blue < 90:
+            rows.append(y)
+    return rows
+
+
+def verify_ime_shift():
+    panel = find("输入即发送")
+    assert panel is not None, "Text panel is missing while the IME is open"
+    bounds = list(map(int, re.findall(r"\d+", panel.get("bounds"))))
+    left, top = bounds[0], bounds[1]
+    column = max(2, left - 20)
+    rows = red_rows(screenshot(), column)
+    assert rows, "The Mac's bottom row is not visible with the keyboard open"
+    assert max(rows) < top, f"Bottom row {max(rows)} overlaps the text panel (top {top})"
+    print("PASS: the IME keeps the picture's scale and shifts the Mac's bottom row above the keyboard", flush=True)
+
+
 def await_text_frame():
     deadline = time.monotonic() + 2
     while time.monotonic() < deadline:
@@ -131,11 +154,28 @@ def verify_viewport_pan(pointer_events):
     before = screenshot()
     assert has_text_marker(before), "Zoom should keep the desktop center in view"
     width, height, _ = before
+    # Horizontal first, while the center marker can still prove the view moved.
+    event_start = len(pointer_events)
+    for _ in range(3):
+        adb("shell", "input", "swipe", str(width * 4 // 5), str(height // 2),
+            str(width // 20), str(height // 2), "700")
+    assert not has_text_marker(screenshot()), "Moving the cursor to the left edge did not pan the desktop"
+    assert any(px <= 2 for _, px, _ in pointer_events[event_start:]), "Cursor did not reach the left remote edge"
+    assert all(mask == 0 for mask, _, _ in pointer_events[event_start:]), "Horizontal edge pan sent remote button events"
+    print("PASS: zoomed desktop follows the touchpad cursor horizontally without host button events", flush=True)
+    tap("展开控制栏")
+    tap("缩放")
+    tap("适合屏幕")
+    for _ in range(6):
+        tap("放大")
+    tap("缩放")
+    tap("收起控制栏")
+    assert has_text_marker(screenshot()), "Resetting the view should center the desktop again"
     x = str(width // 3)
     event_start = len(pointer_events)
     adb("shell", "input", "swipe", x, str(height // 8), x, str(height * 7 // 8), "700")
     assert not has_text_marker(screenshot()), "Moving the cursor to the lower edge did not pan the desktop"
-    assert any(y >= 590 for _, _, y in pointer_events[event_start:]), "Cursor did not reach the remote edge"
+    assert any(py >= 590 for _, _, py in pointer_events[event_start:]), "Cursor did not reach the remote edge"
     assert all(mask == 0 for mask, _, _ in pointer_events[event_start:]), "Edge pan sent remote scroll events"
     print("PASS: zoomed desktop follows the touchpad cursor vertically without host scroll events", flush=True)
 
@@ -167,6 +207,18 @@ def verify_draft_recovery(connections, keypresses):
     assert find("draft") is None, "The draft field did not clear after the local write"
     assert find("已写入连接，请查看远端画面。") is not None
     print("PASS: drafts survive a dropped host, retry delivers them, and the field clears only after delivery", flush=True)
+
+
+def verify_share_log():
+    tap("展开控制栏")
+    tap("更多")
+    tap("分享日志")
+    time.sleep(0.8)
+    adb("shell", "input", "keyevent", "KEYCODE_BACK")
+    log = adb("shell", "run-as", PACKAGE, "cat", "cache/screenport-diagnostics.txt", capture_output=True).stdout.decode()
+    assert "帧" in log or "自动" in log, log[-400:]
+    assert "hello" not in log, "Diagnostics must not contain user text"
+    print("PASS: share log writes a readable, content-free diagnostics file", flush=True)
 
 
 def serve(listener, keypresses, pointer_events, update_requests, observed_input, connections):
@@ -211,7 +263,8 @@ def serve_connection(connection, keypresses, pointer_events, update_requests, ob
                         incremental_pending = True
                     else:
                         rect = struct.pack(">HHHHi", 0, 0, 800, 600, 0)
-                        connection.sendall(b"\x00\x00\x00\x01" + rect + b"\x60\x70\x80\x00" * (800 * 600))
+                        screen = b"\x60\x70\x80\x00" * (800 * 599) + b"\x00\x00\xff\x00" * 800
+                        connection.sendall(b"\x00\x00\x00\x01" + rect + screen)
                 case 4:
                     down, keysym = struct.unpack(">B2xI", request.read(7))
                     observed_input.append((down, keysym))
@@ -282,6 +335,7 @@ def main():
             ime = adb("shell", "dumpsys", "input_method", capture_output=True).stdout.decode()
             assert re.search(r"mInputShown=true", ime), "Android IME did not show"
             print("PASS: keyboard opens with an active text editor", flush=True)
+            verify_ime_shift()
             adb("shell", "input", "text", "hello")
             deadline = time.monotonic() + 3
             while len(observed_input) < 10 and time.monotonic() < deadline:
@@ -309,6 +363,7 @@ def main():
             tap("关闭")
             verify_viewport_pan(pointer_events)
             verify_draft_recovery(connections, keypresses)
+            verify_share_log()
         finally:
             adb("shell", "am", "force-stop", PACKAGE)
             adb("reverse", "--remove", target)

@@ -73,6 +73,10 @@ class RfbClient(
     var isAppleServer: Boolean = false
         private set
 
+    /** Receives short, content-free diagnostics for the session log. */
+    @Volatile
+    internal var onDiagnostic: ((String) -> Unit)? = null
+
     private var pixels = IntArray(0)
 
     // Written and read on the RFB reader thread, including onFrame callbacks.
@@ -80,6 +84,7 @@ class RfbClient(
         private set
     internal var activeFrameReceiveNanos = 0L
         private set
+    private var lastArmDiagnosticNanos = 0L
 
     private var inflater: Inflater? = null
     private var scratchBytes = ByteArray(0)
@@ -510,7 +515,7 @@ class RfbClient(
                     fullFramePending = false
                     sendPendingDisplaySize()
                     if (!displayResizeInProgress) {
-                        writeMessage { writeAppleUpdateArming(width, height) }
+                        armUpdate(width, height)
                         requestFullFrame()
                     }
                 } else if (virtualLayoutReceived && dirty != null) {
@@ -520,7 +525,7 @@ class RfbClient(
                     fullFramePending = false
                     sendPendingDisplaySize()
                     // Re-arm the push so the Mac keeps sending updates.
-                    if (!displayResizeInProgress) writeMessage { writeAppleUpdateArming(width, height) }
+                    if (!displayResizeInProgress) armUpdate(width, height)
                 }
             }
         } else {
@@ -542,6 +547,17 @@ class RfbClient(
         }
     }
 
+    private fun armUpdate(width: Int, height: Int) {
+        writeMessage { writeAppleUpdateArming(width, height) }
+        // Arming repeats for every pixel frame; log at most once per second so
+        // the session ring buffer keeps the input-latency entries.
+        val now = System.nanoTime()
+        if (lastArmDiagnosticNanos == 0L || now - lastArmDiagnosticNanos >= 1_000_000_000L) {
+            lastArmDiagnosticNanos = now
+            onDiagnostic?.invoke("Apple arming ${width}×${height}")
+        }
+    }
+
     private fun sendPendingDisplaySize() {
         val size = requestedDisplaySize ?: return
         if (!virtualLayoutReceived || displayResizeInProgress || fullFramePending ||
@@ -554,6 +570,7 @@ class RfbClient(
             writeAppleUpdateArming(1, 1)
             writeAppleDisplayConfiguration(size.first, size.second, dynamic = true)
         }
+        onDiagnostic?.invoke("Apple 显示配置 ${size.first}×${size.second} 动态")
     }
 
     private fun accumulate(current: DirtyRect?, x: Int, y: Int, w: Int, h: Int): DirtyRect {

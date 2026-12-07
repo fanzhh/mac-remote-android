@@ -52,6 +52,104 @@ class AppleDisplayFramesE2e {
             }
         }
         System.out.println("PASS: Apple virtual session renders continuous updates and skips empty layout frames during resize");
+        initialVirtualSizeRequest();
+    }
+
+    /** A size requested before connect() must reach the Mac after the first layout. */
+    private static void initialVirtualSizeRequest() throws Exception {
+        try (var listener = new ServerSocket(0, 1, InetAddress.getLoopbackAddress())) {
+            var fakeMac = CompletableFuture.runAsync(() -> {
+                try (var peer = listener.accept()) {
+                    peer.setSoTimeout(3000);
+                    serveInitialSize(peer);
+                } catch (Throwable error) {
+                    error.printStackTrace();
+                    throw new CompletionException(error);
+                }
+            });
+            try (var socket = new Socket(listener.getInetAddress(), listener.getLocalPort())) {
+                socket.setSoTimeout(4000);
+                var events = new Frames();
+                var options = new RfbOptions(new int[] {16, 1, 0, -223}, true, 16000000, true, false);
+                try (var client = new RfbClient(socket.getInputStream(), socket.getOutputStream(),
+                        new Credentials("fixture", "fixture", AuthMode.MAC_ACCOUNT, false), events, options)) {
+                    events.client = client;
+                    client.requestVirtualDisplaySize$app_debug(960, 720);
+                    client.connect();
+                    try {
+                        client.loop();
+                    } catch (Exception error) {
+                        if (!(error instanceof EOFException)) throw error;
+                    }
+                    fakeMac.get(5, TimeUnit.SECONDS);
+                    expect(client.getWidth() == 960 && client.getHeight() == 720,
+                            "the initially requested virtual size was not applied");
+                    expect(events.changedFrames == 1, "expected one pixel frame after the size request");
+                    expect(client.pixelAt(0, 0) == 0xff302010, "pixel after the initial resize was not decoded");
+                }
+            }
+        }
+        System.out.println("PASS: an initial virtual size request is sent after the first layout and applied");
+    }
+
+    private static void serveInitialSize(Socket peer) throws IOException {
+        var in = new DataInputStream(peer.getInputStream());
+        var out = new DataOutputStream(peer.getOutputStream());
+        out.write(VERSION);
+        expect(Arrays.equals(in.readNBytes(12), VERSION), "Apple RFB version");
+        out.write(new byte[] {1, 30});
+        expect(in.readUnsignedByte() == 30, "ARD security type");
+        out.writeShort(2);
+        out.writeShort(16);
+        byte[] modulus = new byte[16];
+        Arrays.fill(modulus, (byte) 0xff);
+        modulus[15] = 0x61;
+        out.write(modulus);
+        byte[] publicValue = new byte[16];
+        publicValue[15] = 32;
+        out.write(publicValue);
+        in.skipNBytes(144);
+        out.writeInt(0);
+        expect(in.readUnsignedByte() == 0x81, "virtual display client init");
+        out.writeShort(WIDTH);
+        out.writeShort(HEIGHT);
+        out.write(new byte[16]);
+        byte[] capabilities = new byte[22];
+        capabilities[9] = 4;
+        out.writeInt(capabilities.length);
+        out.write(capabilities);
+
+        expect(in.readUnsignedByte() == 0x1d, "initial display configuration");
+        in.skipNBytes(1);
+        in.skipNBytes(in.readUnsignedShort());
+        expect(in.readUnsignedByte() == 0, "pixel format");
+        in.skipNBytes(19);
+        expect(in.readUnsignedByte() == 2, "encodings");
+        in.skipNBytes(1);
+        in.skipNBytes(in.readUnsignedShort() * 4L);
+        expect(in.readUnsignedByte() == 10, "interactive mode");
+        in.skipNBytes(3);
+
+        sendLayout(out, WIDTH, HEIGHT);
+        readArming(in, 1, 1);
+        int[] requested = readDisplayConfiguration(in);
+        expect(requested[0] == 960 && requested[1] == 720,
+                "the pending virtual size was not sent after the first layout");
+        sendLayout(out, 960, 720);
+        readArming(in, 960, 720);
+        readFullRequest(in, 960, 720);
+        frameHeader(out, 1, 1, 0);
+        out.write(new byte[] {16, 32, 48, 0});
+        readArming(in, 960, 720);
+    }
+
+    private static int[] readDisplayConfiguration(DataInputStream in) throws IOException {
+        expect(in.readUnsignedByte() == 0x1d, "dynamic display configuration");
+        in.skipNBytes(1);
+        int length = in.readUnsignedShort();
+        var fields = ByteBuffer.wrap(in.readNBytes(length));
+        expect(fields.getInt(130) == 1, "display configuration should be dynamic");
+        return new int[] { fields.getInt(164), fields.getInt(168) };
     }
 
     private static void serve(Socket peer) throws IOException {

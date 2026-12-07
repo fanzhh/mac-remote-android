@@ -90,6 +90,35 @@ class SessionViewModel(
     val usesVirtualDisplay: Boolean
         get() = profile.appleVirtualDisplay && profile.sshEnabled
 
+    // --- Diagnostics -------------------------------------------------------------
+    // Content-free: lengths, durations and state only. Never user text.
+
+    private data class Diagnostic(val atMillis: Long, val message: String)
+    private val diagnostics = ArrayDeque<Diagnostic>()
+    private val diagnosticsLock = Any()
+    @Volatile private var lastFrameDiagnosticNanos = 0L
+
+    fun recordDiagnostic(message: String) {
+        val entry = Diagnostic(System.currentTimeMillis(), message)
+        synchronized(diagnosticsLock) {
+            if (diagnostics.size >= 200) diagnostics.removeFirst()
+            diagnostics.addLast(entry)
+        }
+    }
+
+    /** Writes the ring buffer to [target] and returns the written text. */
+    fun writeDiagnostics(target: java.io.File): String {
+        val snapshot = synchronized(diagnosticsLock) { diagnostics.toList() }
+        val text = buildString {
+            appendLine("ScreenPort 诊断日志")
+            appendLine("会话 ${profile.displayName} · ${profile.endpoint} · ssh=${profile.sshEnabled} · 虚拟显示=$usesVirtualDisplay")
+            appendLine("生成 ${java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.US).format(java.util.Date())} · 条目 ${snapshot.size}")
+            snapshot.forEach { appendLine("${it.atMillis}  ${it.message}") }
+        }
+        target.writeText(text)
+        return text
+    }
+
     private val displayResizeMutex = Mutex()
 
     suspend fun resizeVirtualDisplay(size: IntSize) {
@@ -103,7 +132,8 @@ class SessionViewModel(
         }
     }
 
-    var automaticResolutionIndex by mutableIntStateOf(0)
+    /** -1 means "start from the smallest 33.3% preset". */
+    var automaticResolutionIndex by mutableIntStateOf(-1)
         private set
 
     private var automaticResolutionCount = 0
@@ -127,6 +157,7 @@ class SessionViewModel(
 
     private fun observeVirtualFrame(receivedAt: Long, receiveNanos: Long) {
         if (automaticResolutionCount <= 1) return
+        if (automaticResolutionIndex < 0) automaticResolutionIndex = automaticResolutionCount - 1
         if (lastActiveFrameNanos == 0L || receivedAt - lastActiveFrameNanos > 2_500_000_000L) {
             slowFrames = 0
             fastFrames = 0
@@ -134,7 +165,11 @@ class SessionViewModel(
         lastActiveFrameNanos = receivedAt
         slowFrames = if (receiveNanos >= 150_000_000L) slowFrames + 1 else 0
         fastFrames = if (receiveNanos <= 45_000_000L) fastFrames + 1 else 0
-        if (receivedAt < nextResolutionChangeNanos) return
+        val cooling = receivedAt < nextResolutionChangeNanos
+        if (slowFrames == 3 || fastFrames == 10) {
+            recordDiagnostic("自动档 slow=$slowFrames fast=$fastFrames 档位=$automaticResolutionIndex 冷却=$cooling")
+        }
+        if (cooling) return
         val next = when {
             slowFrames >= 3 -> (automaticResolutionIndex + 1).coerceAtMost(automaticResolutionCount - 1)
             fastFrames >= 10 -> (automaticResolutionIndex - 1).coerceAtLeast(0)
@@ -144,7 +179,9 @@ class SessionViewModel(
         nextResolutionChangeNanos = receivedAt + 12_000_000_000L
         slowFrames = 0
         fastFrames = 0
+        val previous = automaticResolutionIndex
         automaticResolutionIndex = next
+        recordDiagnostic("自动换档 $previous→$next")
     }
 
     // --- Observable session state ------------------------------------------------
@@ -280,6 +317,13 @@ class SessionViewModel(
             ) {
                 Log.d("ScreenPortTiming", "next_pixel_frame_ms=${(receivedAt - probe.writtenAt) / 1_000_000}")
             }
+            // Sample frame arrivals once per second: at 30 fps every frame would
+            // flush the 200-entry ring and hide the input/SSH diagnostics.
+            val now = System.nanoTime()
+            if (now - lastFrameDiagnosticNanos >= 1_000_000_000L) {
+                lastFrameDiagnosticNanos = now
+                recordDiagnostic("帧 ${dirty.width}×${dirty.height} active=${receiveNanos / 1_000_000}ms")
+            }
             if (receiveNanos > 0) postForConnection(connection) { observeVirtualFrame(receivedAt, receiveNanos) }
             copyFrame(connection, dirty)
         }
@@ -313,7 +357,8 @@ class SessionViewModel(
         authMethod = ""
         framesPerSecond = 0
         bytesPerSecond = 0
-        automaticResolutionIndex = 0
+        automaticResolutionIndex = -1
+        lastFrameDiagnosticNanos = 0L
         resetResolutionSamples()
 
         job = scope.launch {
@@ -340,6 +385,7 @@ class SessionViewModel(
                         ),
                     )
                     try {
+                        newClient.onDiagnostic = { message -> recordDiagnostic(message) }
                         synchronized(connectionLock) {
                             if (connection != connectionId) throw CancellationException()
                             counting = counter
@@ -353,7 +399,7 @@ class SessionViewModel(
                                 (display.screenWidthDp * density).roundToInt(),
                                 (display.screenHeightDp * density).roundToInt(),
                             )
-                            virtualResolutions(window).firstOrNull()?.size?.let { size ->
+                            virtualResolutions(window).lastOrNull()?.size?.let { size ->
                                 newClient.requestVirtualDisplaySize(size.width, size.height)
                             }
                         }
@@ -797,6 +843,7 @@ class SessionViewModel(
         pendingText = write
         val connection = connectionId
         val queuedAt = System.nanoTime()
+        recordDiagnostic("文本提交 len=${text.length} keys=$useKeys")
         if (!submitInput { active ->
             val started = System.nanoTime()
             var error: String? = null
@@ -805,10 +852,16 @@ class SessionViewModel(
                     writeTextKeys(active, text)
                 } else {
                     if (active.isAppleServer) {
+                        val sshStarted = System.nanoTime()
+                        recordDiagnostic("SSH 剪贴板开始 len=${text.length}")
                         try {
                             checkNotNull(ssh).copyTextToMac(text)
-                        } catch (_: IOException) {
-                            error = "主机剪贴板写入失败，草稿已保留。"
+                            recordDiagnostic("SSH 剪贴板完成 ${(System.nanoTime() - sshStarted) / 1_000_000}ms")
+                        } catch (failure: IOException) {
+                            recordDiagnostic(
+                                "SSH 剪贴板失败 ${(System.nanoTime() - sshStarted) / 1_000_000}ms: ${failure.message}",
+                            )
+                            error = "${failure.message ?: "主机剪贴板写入失败"}，草稿已保留。"
                             return@submitInput
                         }
                     } else {
@@ -826,6 +879,9 @@ class SessionViewModel(
             } finally {
                 val elapsed = (System.nanoTime() - started) / 1_000_000
                 Log.d("ScreenPortTiming", "text_queue_ms=${(started - queuedAt) / 1_000_000} text_write_ms=$elapsed ok=${error == null}")
+                recordDiagnostic(
+                    "批量写入完成 len=${text.length} 排队=${(started - queuedAt) / 1_000_000}ms 写入=${elapsed}ms 结果=${error ?: "ok"}",
+                )
                 postForConnection(connection) { finishText(write, error) }
             }
         }) finishText(write, "会话已断开，草稿已保留。")
@@ -847,6 +903,7 @@ class SessionViewModel(
                 }
             }
             client.sendKeyPresses(keys, count)
+            recordDiagnostic("socket 按键 count=$count")
             if (client.isAppleServer && index < text.length) Thread.sleep(8)
         }
     }
