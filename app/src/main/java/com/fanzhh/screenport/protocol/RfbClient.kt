@@ -695,25 +695,36 @@ class RfbClient(
     }
 
     fun sendKeyEvent(keysym: Int, down: Boolean) {
+        writeMessage { writeKeyEvent(keysym, down) }
+    }
+
+    internal fun sendKeyPresses(keysyms: IntArray, count: Int) {
         writeMessage {
-            val key = if (options.appleVirtualDisplay && keysym in 0xffe9..0xffea) keysym - 2 else keysym
-            val cipher = ardKeyboardCipher
-            if (cipher == null) {
-                writeByte(4)
-                writeByte(if (down) 1 else 0)
-                writeShort(0)
-                writeInt(key)
-            } else {
-                val timestamp = (System.nanoTime() / 1000).toInt().takeUnless { it == 0 } ?: 1
-                val event = ByteBuffer.allocate(16)
-                    .put(0xff.toByte())
-                    .put(if (down) 1 else 0)
-                    .putInt(key)
-                    .putInt(timestamp)
-                writeByte(0x10)
-                writeByte(0)
-                write(cipher.doFinal(event.array()))
+            repeat(count) { index ->
+                writeKeyEvent(keysyms[index], down = true)
+                writeKeyEvent(keysyms[index], down = false)
             }
+        }
+    }
+
+    private fun DataOutputStream.writeKeyEvent(keysym: Int, down: Boolean) {
+        val key = if (options.appleVirtualDisplay && keysym in 0xffe9..0xffea) keysym - 2 else keysym
+        val cipher = ardKeyboardCipher
+        if (cipher == null) {
+            writeByte(4)
+            writeByte(if (down) 1 else 0)
+            writeShort(0)
+            writeInt(key)
+        } else {
+            val timestamp = (System.nanoTime() / 1000).toInt().takeUnless { it == 0 } ?: 1
+            val event = ByteBuffer.allocate(16)
+                .put(0xff.toByte())
+                .put(if (down) 1 else 0)
+                .putInt(key)
+                .putInt(timestamp)
+            writeByte(0x10)
+            writeByte(0)
+            write(cipher.doFinal(event.array()))
         }
     }
 

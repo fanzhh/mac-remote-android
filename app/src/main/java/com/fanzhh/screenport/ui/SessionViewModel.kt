@@ -29,6 +29,7 @@ import com.fanzhh.screenport.protocol.KeyModifiers
 import com.fanzhh.screenport.protocol.RfbCallbacks
 import com.fanzhh.screenport.protocol.RfbClient
 import com.fanzhh.screenport.protocol.RfbException
+import com.fanzhh.screenport.net.SupportedDisplayMode
 import com.fanzhh.screenport.protocol.RfbOptions
 import com.fanzhh.screenport.protocol.X11Keys
 import kotlinx.coroutines.CancellationException
@@ -85,16 +86,25 @@ class SessionViewModel(
 
     private val displayResizeMutex = Mutex()
 
-    suspend fun adaptMacDisplay(width: Int, height: Int) {
-        if (profile.appleVirtualDisplay && profile.sshEnabled) {
-            withContext(Dispatchers.IO) { rfb?.requestVirtualDisplaySize(width, height) }
-            return
-        }
-        val sshTransport = transport as? SshTransport ?: throw IOException("请先启用 SSH 隧道")
-        withContext(Dispatchers.IO) {
-            displayResizeMutex.withLock {
-                sshTransport.adaptMacDisplay(width, height)
+    val usesVirtualDisplay: Boolean
+        get() = profile.appleVirtualDisplay && profile.sshEnabled
+
+    suspend fun adaptMacDisplay(width: Int, height: Int) = withContext(Dispatchers.IO) {
+        displayResizeMutex.withLock {
+            if (usesVirtualDisplay) {
+                val client = rfb ?: throw IOException("屏幕共享已断开")
+                client.requestVirtualDisplaySize(width, height)
+            } else {
+                val ssh = transport as? SshTransport ?: throw IOException("调整分辨率需要 SSH 隧道")
+                ssh.adaptMacDisplay(width, height)
             }
+        }
+    }
+
+    suspend fun supportedDisplayModes(): List<SupportedDisplayMode> = withContext(Dispatchers.IO) {
+        displayResizeMutex.withLock {
+            val ssh = transport as? SshTransport ?: throw IOException("调整分辨率需要 SSH 隧道")
+            ssh.querySupportedMacDisplayModes()
         }
     }
 
@@ -364,6 +374,7 @@ class SessionViewModel(
             counting = null
         }
         stopStats()
+        lastPointerClick = null
         transport?.let(::closeTransport)
         transport = null
         scrollAccumulator = 0f
@@ -600,29 +611,32 @@ class SessionViewModel(
         submitMotion(x, y, buttonMask)
     }
 
+    internal class PointerClick(val x: Int, val y: Int, val button: Int)
+
+    internal var lastPointerClick by mutableStateOf<PointerClick?>(null)
+        private set
+
     fun click(button: Int = 1) {
-        if (phase != SessionPhase.CONNECTED || viewOnly) return
-        val x = cursorX.roundToInt()
-        val y = cursorY.roundToInt()
-        submitInput { client ->
-            client.sendPointerEvent(x, y, button)
-            Thread.sleep(24)
-            client.sendPointerEvent(x, y, 0)
-        }
+        enqueueClick(button, moveFirst = false)
     }
 
     fun clickAt(x: Float, y: Float, button: Int = 1) {
         if (phase != SessionPhase.CONNECTED || viewOnly) return
         cursorX = x.coerceIn(0f, (remoteWidth - 1).coerceAtLeast(1).toFloat())
         cursorY = y.coerceIn(0f, (remoteHeight - 1).coerceAtLeast(1).toFloat())
-        val px = cursorX.roundToInt()
-        val py = cursorY.roundToInt()
-        submitInput { client ->
-            client.sendPointerEvent(px, py, 0)
-            client.sendPointerEvent(px, py, button)
+        enqueueClick(button, moveFirst = true)
+    }
+
+    private fun enqueueClick(button: Int, moveFirst: Boolean) {
+        val x = cursorX.roundToInt()
+        val y = cursorY.roundToInt()
+        val queued = submitInput { client ->
+            if (moveFirst) client.sendPointerEvent(x, y, 0)
+            client.sendPointerEvent(x, y, button)
             Thread.sleep(24)
-            client.sendPointerEvent(px, py, 0)
+            client.sendPointerEvent(x, y, 0)
         }
+        if (queued) lastPointerClick = PointerClick(x, y, button)
     }
 
     fun pointerDown(x: Float, y: Float, buttonMask: Int) {
@@ -695,52 +709,52 @@ class SessionViewModel(
         if (text.isEmpty()) return false
         val trimmed = text.take(4000)
         return submitInput { client ->
+            // Apple Remote Desktop keeps its existing inter-key pacing.
+            val keys = IntArray(if (client.isAppleServer) 1 else 64)
             var index = 0
             while (index < trimmed.length && rfb === client) {
-                val codePoint = trimmed.codePointAt(index)
-                index += Character.charCount(codePoint)
-                val keysym = when (codePoint) {
-                    '\n'.code, '\r'.code -> X11Keys.RETURN
-                    '\t'.code -> X11Keys.TAB
-                    else -> if (codePoint in 0x20..0xFF) codePoint else 0x01000000 or codePoint
+                var count = 0
+                while (count < keys.size && index < trimmed.length) {
+                    val codePoint = trimmed.codePointAt(index)
+                    index += Character.charCount(codePoint)
+                    keys[count++] = when (codePoint) {
+                        '\n'.code, '\r'.code -> X11Keys.RETURN
+                        '\t'.code -> X11Keys.TAB
+                        else -> if (codePoint in 0x20..0xFF) codePoint else 0x01000000 or codePoint
+                    }
                 }
-                client.sendKeyEvent(keysym, true)
-                client.sendKeyEvent(keysym, false)
-                if (index < trimmed.length) Thread.sleep(8)
+                client.sendKeyPresses(keys, count)
+                if (client.isAppleServer && index < trimmed.length) Thread.sleep(8)
             }
         }
     }
 
-    /**
-     * Sends [text] as the remote clipboard then taps Cmd+V. This is the reliable
-     * route for Chinese/emoji input, where X11 keysyms are not understood by
-     * macOS.
-     */
     fun sendText(text: String, onFailure: (String) -> Unit): Boolean {
         if (text.isEmpty()) return false
         val client = rfb ?: return false
+        if (text.all { it in ' '..'~' || it == '\n' || it == '\t' || it == '\r' }) {
+            return typeText(text)
+        }
         val ssh = transport as? SshTransport
         if (client.isAppleServer && ssh == null) {
-            if (text.all { it in ' '..'~' || it == '\n' || it == '\t' || it == '\r' }) return typeText(text)
             onFailure("向这台 Mac 发送中文或表情需要启用 SSH 隧道。")
             return false
         }
-        if (!client.isAppleServer && text.length <= 100 && text.all { it in ' '..'~' }) return typeText(text)
         val connection = connectionId
-        return submitInput { client ->
-            if (client.isAppleServer && ssh != null) {
-                try {
+        return submitInput { activeClient ->
+            try {
+                if (activeClient.isAppleServer && ssh != null) {
                     ssh.copyTextToMac(text)
-                } catch (_: IOException) {
-                    postForConnection(connection) { onFailure("无法写入 Mac 剪贴板，请确认 SSH 与屏幕共享使用同一个 Mac 账户。") }
-                    return@submitInput
+                } else {
+                    activeClient.sendClientCutText(text)
+                    Thread.sleep(180)
                 }
-            } else {
-                client.sendClientCutText(text)
-                Thread.sleep(180)
+            } catch (_: IOException) {
+                postForConnection(connection) { onFailure("无法写入主机剪贴板。") }
+                return@submitInput
             }
-            if (rfb === client) {
-                pressCombo(client, 'v'.code, KeyModifiers(meta = true))
+            if (rfb === activeClient) {
+                pressCombo(activeClient, 'v'.code, KeyModifiers(meta = true))
             }
         }
     }

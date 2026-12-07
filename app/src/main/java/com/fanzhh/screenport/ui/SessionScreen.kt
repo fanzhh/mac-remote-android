@@ -6,6 +6,8 @@ import android.content.ContextWrapper
 import android.view.WindowManager
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -109,7 +111,6 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
@@ -127,6 +128,9 @@ import androidx.core.view.WindowInsetsControllerCompat
 import com.fanzhh.screenport.protocol.AuthMode
 import com.fanzhh.screenport.data.SessionMode
 import com.fanzhh.screenport.protocol.KeyModifiers
+import com.fanzhh.screenport.net.SupportedDisplayMode
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.runtime.withFrameNanos
 import com.fanzhh.screenport.protocol.X11Keys
 import kotlin.math.abs
 import kotlin.math.min
@@ -199,6 +203,7 @@ fun SessionScreen(
     val transform = remember { ViewTransform() }
     var mode by rememberSaveable { mutableStateOf(SessionMode.DIRECT) }
     var keyboardVisible by remember { mutableStateOf(false) }
+    var controlKeysVisible by remember { mutableStateOf(false) }
     var shortcutsVisible by remember { mutableStateOf(false) }
     var inputText by rememberSaveable { mutableStateOf("") }
     val keyboard = LocalSoftwareKeyboardController.current
@@ -213,37 +218,35 @@ fun SessionScreen(
     var kbSettingsVisible by remember { mutableStateOf(false) }
     var sticky by remember { mutableStateOf(KeyModifiers()) }
     val inPip = SessionWindowState.inPip
-    var adaptMacDisplay by rememberSaveable { mutableStateOf(false) }
+    var resolutionDialogVisible by remember { mutableStateOf(false) }
+    var manualResolution by remember { mutableStateOf<IntSize?>(null) }
+    var resolutionRequest by remember { mutableStateOf(0) }
+    var lastResolutionTarget by remember { mutableStateOf<IntSize?>(null) }
     var viewportSize by remember { mutableStateOf(IntSize.Zero) }
     var canvasSize by remember { mutableStateOf(IntSize.Zero) }
-    val configuration = LocalConfiguration.current
-    val localDensity = LocalDensity.current
-    val density = localDensity.density
-    val imeVisible = WindowInsets.ime.getBottom(localDensity) > 0
-    val targetWidth = if (session.profile.appleVirtualDisplay) viewportSize.width
-        else (configuration.screenWidthDp * density).toInt()
-    val targetHeight = if (session.profile.appleVirtualDisplay) viewportSize.height
-        else (configuration.screenHeightDp * density).toInt()
+    val imeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+    val targetResolution = manualResolution ?: viewportSize
 
-    LaunchedEffect(
-        adaptMacDisplay, session.phase, session.viewOnly, inPip,
-        keyboardVisible, imeVisible, targetWidth, targetHeight,
-    ) {
-        if ((!adaptMacDisplay && !session.profile.appleVirtualDisplay) || session.phase != SessionPhase.CONNECTED || session.viewOnly ||
-            inPip || keyboardVisible || imeVisible || targetWidth <= 0 || targetHeight <= 0
+    // Keep the pre-IME canvas size as the zoom/pan baseline so the desktop
+    // keeps its proportions while the keyboard is showing.
+    val layoutCanvasSize = if (imeVisible && canvasSize.height > 0) viewportSize else canvasSize
+
+    LaunchedEffect(session.phase, session.viewOnly, inPip, targetResolution, resolutionRequest) {
+        if (session.phase != SessionPhase.CONNECTED) {
+            lastResolutionTarget = null
+            return@LaunchedEffect
+        }
+        if (!session.profile.sshEnabled || session.viewOnly || inPip ||
+            targetResolution.width <= 0 || targetResolution.height <= 0 || targetResolution == lastResolutionTarget
         ) return@LaunchedEffect
         delay(350)
         try {
-            session.adaptMacDisplay(targetWidth, targetHeight)
+            session.adaptMacDisplay(targetResolution.width, targetResolution.height)
+            lastResolutionTarget = targetResolution
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: Exception) {
-            adaptMacDisplay = false
-            Toast.makeText(
-                context,
-                failure.message ?: "无法调整 Mac 分辨率",
-                Toast.LENGTH_LONG,
-            ).show()
+            Toast.makeText(context, failure.message ?: "无法调整 Mac 分辨率", Toast.LENGTH_LONG).show()
         }
     }
 
@@ -359,6 +362,7 @@ fun SessionScreen(
                     railExpanded = false
                     if (!imeVisible) focusRequester.requestFocus()
                 },
+                layoutBounds = if (imeVisible) layoutCanvasSize else IntSize.Zero,
                 modifier = Modifier.fillMaxSize()
                     .imePadding()
                     .onSizeChanged { canvasSize = it }
@@ -369,6 +373,11 @@ fun SessionScreen(
 
             if (!inPip && keyboardVisible && !session.viewOnly && session.phase == SessionPhase.CONNECTED) {
                 val inputFocus = remember { FocusRequester() }
+                LaunchedEffect(Unit) {
+                    inputFocus.requestFocus()
+                    withFrameNanos { }
+                    keyboard?.show()
+                }
                 val maxUp = (kbAvailableSize.height - kbPanelSize.height).coerceAtLeast(0).toFloat()
                 val maxAcross = (kbAvailableSize.width - kbPanelSize.width).coerceAtLeast(0) / 2f
                 Box(
@@ -419,6 +428,15 @@ fun SessionScreen(
                                     modifier = Modifier.size(18.dp),
                                 )
                             }
+                            TextButton(onClick = {
+                                controlKeysVisible = !controlKeysVisible
+                                if (controlKeysVisible) {
+                                    keyboard?.hide()
+                                    focusManager.clearFocus()
+                                }
+                            }) {
+                                Text(if (controlKeysVisible) "收起控制键" else "控制键")
+                            }
                             IconButton(
                                 onClick = { kbSettingsVisible = !kbSettingsVisible },
                                 modifier = Modifier.size(38.dp),
@@ -437,7 +455,7 @@ fun SessionScreen(
                                 valueRange = 0.28f..1f,
                             )
                         }
-                        if (!imeVisible) {
+                        if (controlKeysVisible && !imeVisible) {
                             KeyboardPanel(
                                 sticky = sticky,
                                 onToggleCtrl = { sticky = sticky.copy(ctrl = !sticky.ctrl) },
@@ -531,13 +549,21 @@ fun SessionScreen(
                                     label = "左键",
                                     icon = null,
                                     modifier = Modifier.weight(1f),
-                                    onClick = { session.click(1) },
+                                    onClick = {
+                                        railPopup = null
+                                        railExpanded = false
+                                        session.click(1)
+                                    },
                                 )
                                 BarButton(
                                     label = "右键",
                                     icon = null,
                                     modifier = Modifier.weight(1f),
-                                    onClick = { session.click(4) },
+                                    onClick = {
+                                        railPopup = null
+                                        railExpanded = false
+                                        session.click(4)
+                                    },
                                 )
                             }
                         }
@@ -639,13 +665,11 @@ fun SessionScreen(
                                 active = session.clipboardSync,
                                 onClick = { session.updateClipboardSync(!session.clipboardSync) },
                             )
-                            if (session.profile.sshEnabled && !session.viewOnly) {
-                                PopupToggle(
-                                    label = "Mac 分辨率跟随手机",
-                                    icon = Icons.Rounded.FitScreen,
-                                    active = adaptMacDisplay,
-                                    onClick = { adaptMacDisplay = !adaptMacDisplay },
-                                )
+                            PopupAction("分辨率", Icons.Rounded.FitScreen) {
+                                railPopup = null
+                                railExpanded = false
+                                closeKeyboard()
+                                resolutionDialogVisible = true
                             }
                             if (session.profile.appleVirtualDisplay) {
                                 Text(
@@ -708,7 +732,7 @@ fun SessionScreen(
                         )
                         RailIcon(
                             icon = Icons.Rounded.Keyboard,
-                            contentDescription = "键盘",
+                            contentDescription = "系统键盘",
                             active = keyboardVisible,
                             enabled = !session.viewOnly,
                             onClick = {
@@ -716,7 +740,12 @@ fun SessionScreen(
                                     shortcutsVisible = false
                                     railPopup = null
                                     railExpanded = false
-                                    if (keyboardVisible) closeKeyboard() else keyboardVisible = true
+                                    if (keyboardVisible) {
+                                        closeKeyboard()
+                                    } else {
+                                        controlKeysVisible = false
+                                        keyboardVisible = true
+                                    }
                                 }
                             },
                         )
@@ -798,6 +827,20 @@ fun SessionScreen(
         }
     }
 
+    if (resolutionDialogVisible && !inPip && session.phase == SessionPhase.CONNECTED) {
+        DisplayResolutionDialog(
+            session = session,
+            manualResolution = manualResolution,
+            onDismiss = { resolutionDialogVisible = false },
+            onSelect = { size ->
+                resolutionDialogVisible = false
+                manualResolution = size
+                lastResolutionTarget = null
+                resolutionRequest++
+            },
+        )
+    }
+
     if (exitConfirmVisible) {
         AlertDialog(
             onDismissRequest = { exitConfirmVisible = false },
@@ -844,6 +887,95 @@ fun SessionScreen(
     }
 }
 
+@Composable
+private fun DisplayResolutionDialog(
+    session: SessionViewModel,
+    manualResolution: IntSize?,
+    onDismiss: () -> Unit,
+    onSelect: (IntSize?) -> Unit,
+) {
+    val canResize = session.profile.sshEnabled && !session.viewOnly
+    val virtual = session.usesVirtualDisplay
+    var modes by remember { mutableStateOf<List<SupportedDisplayMode>?>(null) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var width by remember { mutableStateOf((manualResolution?.width ?: session.remoteWidth).toString()) }
+    var height by remember { mutableStateOf((manualResolution?.height ?: session.remoteHeight).toString()) }
+    val widthPx = width.toIntOrNull()
+    val heightPx = height.toIntOrNull()
+    val customSize = if (widthPx != null && widthPx in 800..3840 &&
+        heightPx != null && heightPx in 600..3840
+    ) IntSize(widthPx, heightPx) else null
+
+    LaunchedEffect(canResize, virtual) {
+        if (!canResize || virtual) return@LaunchedEffect
+        try {
+            modes = session.supportedDisplayModes()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            error = failure.message ?: "无法读取 Mac 支持的分辨率"
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("分辨率") },
+        text = {
+            Column(
+                Modifier.heightIn(max = 340.dp).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text("当前画面 ${session.remoteWidth} × ${session.remoteHeight}")
+                when {
+                    !session.profile.sshEnabled -> Text("调整主机分辨率需要在连接配置中启用 SSH 隧道。")
+                    session.viewOnly -> Text("退出观察模式后可调整分辨率。")
+                    virtual -> {
+                        Text("宽 800–3840 px，高 600–3840 px")
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedTextField(
+                                value = width,
+                                onValueChange = { width = it.filter { digit -> digit in '0'..'9' }.take(4) },
+                                label = { Text("宽度") },
+                                modifier = Modifier.weight(1f),
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            )
+                            OutlinedTextField(
+                                value = height,
+                                onValueChange = { height = it.filter { digit -> digit in '0'..'9' }.take(4) },
+                                label = { Text("高度") },
+                                modifier = Modifier.weight(1f),
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            )
+                        }
+                    }
+                    error != null -> Text(error.orEmpty(), color = Danger)
+                    modes == null -> Text("正在读取 Mac 支持的分辨率…")
+                    else -> modes.orEmpty().forEach { mode ->
+                        val size = IntSize(mode.width, mode.height)
+                        PopupToggle(
+                            label = "${mode.width} × ${mode.height}",
+                            icon = Icons.Rounded.FitScreen,
+                            active = mode.current,
+                            onClick = { onSelect(size) },
+                        )
+                    }
+                }
+                if (canResize && manualResolution != null) {
+                    TextButton(onClick = { onSelect(null) }) { Text("恢复自动匹配") }
+                }
+            }
+        },
+        confirmButton = {
+            if (canResize && virtual) {
+                TextButton(enabled = customSize != null, onClick = { customSize?.let(onSelect) }) { Text("应用") }
+            }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("关闭") } },
+    )
+}
+
 // ---------------------------------------------------------------------------
 // Remote framebuffer + gestures
 // ---------------------------------------------------------------------------
@@ -855,21 +987,30 @@ private fun RemoteCanvas(
     viewOnly: Boolean,
     transform: ViewTransform,
     onGestureStart: () -> Unit,
+    layoutBounds: IntSize,
     modifier: Modifier = Modifier,
 ) {
     val connected = session.phase == SessionPhase.CONNECTED
     val desktop = IntSize(session.remoteWidth, session.remoteHeight)
     val dismissControls by rememberUpdatedState(onGestureStart)
+    val click = session.lastPointerClick
+    val imeShrunk = layoutBounds != IntSize.Zero && layoutBounds.height > 0
+    val clickProgress = remember(click) { Animatable(0f) }
+    LaunchedEffect(click) {
+        if (click != null) clickProgress.animateTo(1f, tween(durationMillis = 440))
+    }
 
     Canvas(
         modifier.pointerInput(mode, viewOnly, connected, desktop) {
             if (!connected || desktop.width <= 0 || desktop.height <= 0) return@pointerInput
             val direct = mode == SessionMode.DIRECT
 
+            fun viewport() = transform.viewport(if (imeShrunk) layoutBounds else size, desktop)
+
             fun click(position: Offset, button: Int) {
                 if (viewOnly) return
                 if (direct) {
-                    transform.viewport(size, desktop).toRemote(position)?.let {
+                    viewport().toRemote(position)?.let {
                         session.clickAt(it.x, it.y, button)
                     }
                 } else {
@@ -984,7 +1125,7 @@ private fun RemoteCanvas(
         drawRect(PageBackground)
         session.frameTick
         val bitmap = session.bitmap ?: return@Canvas
-        val bounds = IntSize(size.width.roundToInt(), size.height.roundToInt())
+        val bounds = if (imeShrunk) layoutBounds else IntSize(size.width.roundToInt(), size.height.roundToInt())
         val bitmapSize = IntSize(bitmap.width, bitmap.height)
         val display = transform.viewport(bounds, bitmapSize)
         if (display.scale <= 0f) return@Canvas
@@ -996,6 +1137,17 @@ private fun RemoteCanvas(
                 dstSize = IntSize(display.width.roundToInt().coerceAtLeast(1), display.height.roundToInt().coerceAtLeast(1)),
                 filterQuality = FilterQuality.Low,
             )
+        }
+        if (click != null && connected && !viewOnly && !SessionWindowState.inPip) {
+            val progress = clickProgress.value
+            if (progress < 1f) {
+                val center = display.origin + Offset(click.x.toFloat(), click.y.toFloat()) * display.scale
+                val radius = (8f + 14f * progress).dp.toPx()
+                val opacity = 1f - progress
+                val color = if (click.button == 4) Color(0xFFFFB347) else Color(0xFF38DCFF)
+                drawCircle(Color.Black.copy(alpha = opacity * 0.62f), radius, center, style = Stroke(5.dp.toPx()))
+                drawCircle(color.copy(alpha = opacity), radius, center, style = Stroke(2.5.dp.toPx()))
+            }
         }
         if (mode == SessionMode.TOUCHPAD && connected && !viewOnly) {
             val cursor = display.origin + Offset(session.cursorX, session.cursorY) * display.scale

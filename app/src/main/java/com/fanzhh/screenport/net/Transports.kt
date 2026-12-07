@@ -189,11 +189,9 @@ class SshTransport(
         }
     }
 
-    internal fun adaptMacDisplay(width: Int, height: Int) {
-        val client = ssh ?: throw IOException("SSH 已断开")
+    private fun runDisplayPlacer(client: SSHClient, arguments: String): String {
         val displayplacer = "PATH=/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin LC_ALL=C displayplacer"
-
-        fun runCommand(arguments: String): String = client.startSession().use { session ->
+        return client.startSession().use { session ->
             val command = session.exec("$displayplacer $arguments")
             command.join(10, TimeUnit.SECONDS)
             command.close()
@@ -204,14 +202,26 @@ class SshTransport(
                 else -> throw IOException("Mac 无法调整分辨率，请确认当前用户已登录桌面")
             }
         }
+    }
 
-        val adjustment = selectMacDisplayMode(runCommand("list"), width, height) ?: return
+    internal fun querySupportedMacDisplayModes(): List<SupportedDisplayMode> {
+        val client = ssh ?: throw IOException("SSH 已断开")
+        return listSupportedDisplayModes(runDisplayPlacer(client, "list"))
+    }
+
+    internal fun adaptMacDisplay(width: Int, height: Int): Pair<Int, Int> {
+        val client = ssh ?: throw IOException("SSH 已断开")
+        val initialListing = runDisplayPlacer(client, "list")
+        val adjustment = selectMacDisplayMode(initialListing, width, height)
+            ?: return currentMacDisplaySize(initialListing)
         val existing = synchronized(displaySessionLock) { displaySession }
         val active = existing ?: openDisplaySession(client, adjustment)
         active.apply(adjustment)
-        if (selectMacDisplayMode(runCommand("list"), width, height) != null) {
+        val afterListing = runDisplayPlacer(client, "list")
+        if (selectMacDisplayMode(afterListing, width, height) != null) {
             throw IOException("Mac 未应用目标分辨率，请检查显示器支持的模式")
         }
+        return currentMacDisplaySize(afterListing)
     }
 
     private fun openDisplaySession(

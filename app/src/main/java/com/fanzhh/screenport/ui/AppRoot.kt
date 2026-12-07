@@ -46,6 +46,7 @@ fun AppRoot() {
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission(),
     ) { granted ->
+        if (screen !is Screen.Home) return@rememberLauncherForActivityResult
         if (granted) {
             discovery.start()
         } else {
@@ -59,6 +60,7 @@ fun AppRoot() {
     }
 
     fun startDiscovery() {
+        if (screen !is Screen.Home) return
         if (hasDiscoveryPermission()) {
             discovery.start()
         } else {
@@ -68,7 +70,6 @@ fun AppRoot() {
 
     val atHome = screen is Screen.Home
     DisposableEffect(atHome) {
-        if (atHome && hasDiscoveryPermission()) discovery.start()
         onDispose { discovery.stop() }
     }
 
