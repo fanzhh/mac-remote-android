@@ -129,7 +129,6 @@ import com.fanzhh.screenport.protocol.AuthMode
 import com.fanzhh.screenport.data.SessionMode
 import com.fanzhh.screenport.protocol.KeyModifiers
 import com.fanzhh.screenport.net.SupportedDisplayMode
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.runtime.withFrameNanos
 import com.fanzhh.screenport.protocol.X11Keys
 import kotlin.math.abs
@@ -831,6 +830,7 @@ fun SessionScreen(
         DisplayResolutionDialog(
             session = session,
             manualResolution = manualResolution,
+            viewportSize = viewportSize,
             onDismiss = { resolutionDialogVisible = false },
             onSelect = { size ->
                 resolutionDialogVisible = false
@@ -891,6 +891,7 @@ fun SessionScreen(
 private fun DisplayResolutionDialog(
     session: SessionViewModel,
     manualResolution: IntSize?,
+    viewportSize: IntSize,
     onDismiss: () -> Unit,
     onSelect: (IntSize?) -> Unit,
 ) {
@@ -898,13 +899,19 @@ private fun DisplayResolutionDialog(
     val virtual = session.usesVirtualDisplay
     var modes by remember { mutableStateOf<List<SupportedDisplayMode>?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
-    var width by remember { mutableStateOf((manualResolution?.width ?: session.remoteWidth).toString()) }
-    var height by remember { mutableStateOf((manualResolution?.height ?: session.remoteHeight).toString()) }
-    val widthPx = width.toIntOrNull()
-    val heightPx = height.toIntOrNull()
-    val customSize = if (widthPx != null && widthPx in 800..3840 &&
-        heightPx != null && heightPx in 600..3840
-    ) IntSize(widthPx, heightPx) else null
+    // Fixed presets for the virtual display: proportional slices of the phone
+    // window, clamped to the protocol bounds — no free-form numeric input.
+    val virtualPresets = remember(viewportSize) {
+        if (viewportSize.width <= 0 || viewportSize.height <= 0) {
+            emptyList()
+        } else {
+            listOf(1f, 0.75f, 0.5f).mapNotNull { scale ->
+                val w = (viewportSize.width * scale).toInt().coerceIn(800, 3840)
+                val h = (viewportSize.height * scale).toInt().coerceIn(600, 3840)
+                IntSize(w, h).takeIf { it.width >= 800 && it.height >= 600 }
+            }.distinctBy { it.width to it.height }
+        }
+    }
 
     LaunchedEffect(canResize, virtual) {
         if (!canResize || virtual) return@LaunchedEffect
@@ -930,24 +937,17 @@ private fun DisplayResolutionDialog(
                     !session.profile.sshEnabled -> Text("调整主机分辨率需要在连接配置中启用 SSH 隧道。")
                     session.viewOnly -> Text("退出观察模式后可调整分辨率。")
                     virtual -> {
-                        Text("宽 800–3840 px，高 600–3840 px")
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedTextField(
-                                value = width,
-                                onValueChange = { width = it.filter { digit -> digit in '0'..'9' }.take(4) },
-                                label = { Text("宽度") },
-                                modifier = Modifier.weight(1f),
-                                singleLine = true,
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                            )
-                            OutlinedTextField(
-                                value = height,
-                                onValueChange = { height = it.filter { digit -> digit in '0'..'9' }.take(4) },
-                                label = { Text("高度") },
-                                modifier = Modifier.weight(1f),
-                                singleLine = true,
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                            )
+                        if (virtualPresets.isEmpty()) {
+                            Text("无法确定手机窗口尺寸，请稍后重试。")
+                        } else {
+                            virtualPresets.forEach { size ->
+                                PopupToggle(
+                                    label = "${size.width} × ${size.height}",
+                                    icon = Icons.Rounded.FitScreen,
+                                    active = size.width == session.remoteWidth && size.height == session.remoteHeight,
+                                    onClick = { onSelect(size) },
+                                )
+                            }
                         }
                     }
                     error != null -> Text(error.orEmpty(), color = Danger)
@@ -967,11 +967,7 @@ private fun DisplayResolutionDialog(
                 }
             }
         },
-        confirmButton = {
-            if (canResize && virtual) {
-                TextButton(enabled = customSize != null, onClick = { customSize?.let(onSelect) }) { Text("应用") }
-            }
-        },
+        confirmButton = {},
         dismissButton = { TextButton(onClick = onDismiss) { Text("关闭") } },
     )
 }

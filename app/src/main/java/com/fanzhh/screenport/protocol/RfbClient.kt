@@ -498,6 +498,11 @@ class RfbClient(
                 } else if (virtualLayoutReceived && dirty != null) {
                     fullFramePending = false
                     sendPendingDisplaySize()
+                    // Re-arm the push so the Mac keeps sending updates; without
+                    // this the stream stops after the frame that followed arming.
+                    if (!displayResizeInProgress) {
+                        writeMessage { writeAppleUpdateArming(width, height) }
+                    }
                 }
             }
         } else {
