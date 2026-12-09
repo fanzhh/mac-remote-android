@@ -7,10 +7,10 @@ window.GLASSPORT_CONFIG = {
   apkUrl: "downloads/glassport-0.1.0.apk?b=10",
   // GitHub 开源仓库：
   githubUrl: "https://github.com/fanzhh/mac-remote-android",
-  // PayPal 赞助（Buy Me a Coffee）：
+  // PayPal 赞助（使用标准 _xclick 支付链接，避免中国区 PayPal 拦截 /donate/ 慈善捐赠通道）：
   paypalEmail: "fanzhh@gmail.com",
   paypalUrl:
-    "https://www.paypal.com/donate/?business=fanzhh%40gmail.com&no_recurring=0&item_name=Buy+the+GlassPort+author+a+coffee&currency_code=USD",
+    "https://www.paypal.com/cgi-bin/webscr?cmd=_xclick&business=fanzhh%40gmail.com&item_name=Buy+the+GlassPort+author+a+coffee&currency_code=USD&no_shipping=1",
   // 可选：以后如开通 Ko-fi / 爱发电 / 面包多，填入链接即自动显示按钮：
   kofiUrl: "",
   afdianUrl: "",

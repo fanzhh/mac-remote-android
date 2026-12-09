@@ -13,7 +13,7 @@ GlassPort 是一个完全免费、MIT 开源的 Android 控 Mac 客户端：直�
 - Version: `0.1.0` (`versionCode = 1`, see [CHANGELOG.md](CHANGELOG.md))
 - License: **MIT License** (100% free & open source, no ads, no tracking)
 - Author: `fanzhh@gmail.com`
-- Support / Buy Me a Coffee (PayPal): [☕ Buy Me a Coffee via PayPal](https://www.paypal.com/donate/?business=fanzhh%40gmail.com&no_recurring=0&item_name=Buy+the+GlassPort+author+a+coffee&currency_code=USD) (`fanzhh@gmail.com`)
+- Support / Buy Me a Coffee (PayPal): [☕ Buy Me a Coffee via PayPal](https://www.paypal.com/cgi-bin/webscr?cmd=_xclick&business=fanzhh%40gmail.com&item_name=Buy+the+GlassPort+author+a+coffee&currency_code=USD&no_shipping=1) (`fanzhh@gmail.com`)
 - Min Android: Android 8.0 (API 26), Target API 35
 - Stack: Kotlin + Jetpack Compose (Material 3) + custom RFB client + sshj
 

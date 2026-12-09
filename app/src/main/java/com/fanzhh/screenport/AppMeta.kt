@@ -15,7 +15,7 @@ object AppMeta {
     const val AUTHOR_EMAIL = "fanzhh@gmail.com"
     const val PAYPAL_EMAIL = "fanzhh@gmail.com"
     const val PAYPAL_DONATE_URL =
-        "https://www.paypal.com/donate/?business=fanzhh%40gmail.com&no_recurring=0&item_name=Buy+the+GlassPort+author+a+coffee&currency_code=USD"
+        "https://www.paypal.com/cgi-bin/webscr?cmd=_xclick&business=fanzhh%40gmail.com&item_name=Buy+the+GlassPort+author+a+coffee&currency_code=USD&no_shipping=1"
 
     val CHANGELOG: List<ChangelogRelease>
         get() = listOf(
