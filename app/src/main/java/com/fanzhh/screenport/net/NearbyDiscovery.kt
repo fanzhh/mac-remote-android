@@ -4,6 +4,8 @@ import android.content.Context
 import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
 import android.net.wifi.WifiManager
+import com.fanzhh.screenport.I18n
+import com.fanzhh.screenport.R
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 import java.util.ArrayDeque
@@ -35,7 +37,7 @@ class NearbyDiscovery(context: Context) {
     fun start() {
         if (listener != null) return
         val manager = nsdManager ?: run {
-            error.value = "此设备不支持本地网络发现"
+            error.value = I18n.t(R.string.err_nearby_unsupported, "此设备不支持本地网络发现")
             return
         }
         acquireMulticastLock()
@@ -63,7 +65,7 @@ class NearbyDiscovery(context: Context) {
 
             override fun onStartDiscoveryFailed(serviceType: String, errorCode: Int) {
                 scanning.value = false
-                error.value = "无法启动本地发现（错误 $errorCode）"
+                error.value = I18n.t(R.string.err_nearby_code, "无法启动本地发现（错误 %1\$d）", errorCode)
                 stopInternal(releaseLock = true)
             }
 
@@ -75,7 +77,7 @@ class NearbyDiscovery(context: Context) {
         runCatching {
             manager.discoverServices(SERVICE_TYPE, NsdManager.PROTOCOL_DNS_SD, discoveryListener)
         }.onFailure {
-            error.value = "无法启动本地发现：${it.message}"
+            error.value = I18n.t(R.string.err_generic, "连接失败：%1\$s", it.message.orEmpty())
             stop()
         }
     }

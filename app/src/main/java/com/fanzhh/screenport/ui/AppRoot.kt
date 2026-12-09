@@ -17,6 +17,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.ContextCompat
 import com.fanzhh.screenport.MainActivity
+import com.fanzhh.screenport.I18n
+import com.fanzhh.screenport.R
 import com.fanzhh.screenport.data.HostProfile
 import com.fanzhh.screenport.data.LicenseManager
 import com.fanzhh.screenport.data.ProfileStore
@@ -76,7 +78,7 @@ fun AppRoot() {
         if (granted) {
             discovery.start()
         } else {
-            discovery.error.value = "需要附近设备权限才能扫描局域网。请在系统设置中允许后重试。"
+            discovery.error.value = I18n.t(R.string.home_nearby_permission, "需要附近设备权限才能扫描局域网。请在系统设置中允许后重试。")
         }
     }
 

@@ -1,5 +1,7 @@
 package com.fanzhh.screenport.data
 
+import com.fanzhh.screenport.I18n
+import com.fanzhh.screenport.R
 import com.fanzhh.screenport.protocol.AuthMode
 import com.fanzhh.screenport.ui.QualityMode
 import java.util.UUID
@@ -39,12 +41,13 @@ data class HostProfile(
     val preferredVirtualHiDpi: Boolean = false,
     val preferredZoom: Float = 1.0f,
 ) {
-    val displayName: String get() = name.ifBlank { host.ifBlank { "未命名电脑" } }
+    val displayName: String
+        get() = name.ifBlank { host.ifBlank { I18n.t(R.string.common_unnamed_mac, "未命名电脑") } }
 
     val endpoint: String get() = if (port == 5900) host else "$host:$port"
 
     val endpointSummary: String
-        get() = if (fallbackHost.isBlank()) endpoint else "$endpoint · 备用 $fallbackHost"
+        get() = if (fallbackHost.isBlank()) endpoint else I18n.t(R.string.common_fallback_summary, "%1\$s · 备用 %2\$s", endpoint, fallbackHost)
 
     val effectiveSshHost: String get() = sshHost.ifBlank { host }
 

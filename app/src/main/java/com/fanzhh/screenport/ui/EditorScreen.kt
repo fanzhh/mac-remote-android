@@ -62,12 +62,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.fanzhh.screenport.R
 import com.fanzhh.screenport.data.HostProfile
 import com.fanzhh.screenport.data.SshAuth
 import com.fanzhh.screenport.protocol.AuthMode
@@ -141,8 +143,8 @@ fun EditorScreen(
             }
         }.getOrNull()
         when {
-            text.isNullOrBlank() -> error = "无法读取所选的私钥文件"
-            text.length > 512 * 1024 -> error = "私钥文件过大"
+            text.isNullOrBlank() -> error = context.getString(R.string.editor_err_key_read)
+            text.length > 512 * 1024 -> error = context.getString(R.string.editor_err_key_large)
             else -> {
                 sshKey = text
                 error = null
@@ -156,14 +158,14 @@ fun EditorScreen(
         val portValue = portText.trim().ifEmpty { "5900" }.toIntOrNull()
         val sshPortValue = sshPortText.trim().ifEmpty { "22" }.toIntOrNull()
         error = when {
-            hostValue.isBlank() -> "请填写 Mac 的地址"
-            hostValue.contains(' ') -> "地址中不能包含空格"
-            fallbackHostValue.contains(' ') -> "备用地址中不能包含空格"
-            portValue == null || portValue !in 1..65535 -> "屏幕共享端口无效"
-            authMode == AuthMode.MAC_ACCOUNT && username.isBlank() -> "Mac 账户认证需要用户名"
-            sshEnabled && sshUser.isBlank() -> "请填写 SSH 用户名"
-            sshEnabled && (sshPortValue == null || sshPortValue !in 1..65535) -> "SSH 端口无效"
-            sshEnabled && sshAuth == SshAuth.PRIVATE_KEY && sshKey.isBlank() -> "请粘贴或导入 SSH 私钥"
+            hostValue.isBlank() -> context.getString(R.string.editor_err_host_blank)
+            hostValue.contains(' ') -> context.getString(R.string.editor_err_host_space)
+            fallbackHostValue.contains(' ') -> context.getString(R.string.editor_err_fallback_space)
+            portValue == null || portValue !in 1..65535 -> context.getString(R.string.editor_err_port)
+            authMode == AuthMode.MAC_ACCOUNT && username.isBlank() -> context.getString(R.string.editor_err_user)
+            sshEnabled && sshUser.isBlank() -> context.getString(R.string.editor_err_ssh_user)
+            sshEnabled && (sshPortValue == null || sshPortValue !in 1..65535) -> context.getString(R.string.editor_err_ssh_port)
+            sshEnabled && sshAuth == SshAuth.PRIVATE_KEY && sshKey.isBlank() -> context.getString(R.string.editor_err_ssh_key)
             else -> null
         }
         if (error != null) {
@@ -207,22 +209,22 @@ fun EditorScreen(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 IconButton(onClick = onBack) {
-                    Icon(Icons.Rounded.ArrowBack, contentDescription = "返回", tint = TextPrimary)
+                    Icon(Icons.Rounded.ArrowBack, contentDescription = stringResource(R.string.common_back), tint = TextPrimary)
                 }
                 Column(Modifier.weight(1f)) {
                     Text(
-                        if (editing) "编辑电脑" else "添加电脑",
+                        stringResource(if (editing) R.string.editor_title_edit else R.string.editor_title_add),
                         style = MaterialTheme.typography.titleLarge,
                         color = TextPrimary,
                     )
                     Text(
-                        if (editing) "修改连接参数" else "连接一台运行 macOS 屏幕共享的 Mac",
+                        stringResource(if (editing) R.string.editor_sub_edit else R.string.editor_sub_add),
                         style = MaterialTheme.typography.labelSmall,
                         color = TextTertiary,
                     )
                 }
                 TextButton(onClick = { save() }) {
-                    Text("保存", color = Accent, fontWeight = FontWeight.SemiBold)
+                    Text(stringResource(R.string.common_save), color = Accent, fontWeight = FontWeight.SemiBold)
                 }
             }
 
@@ -236,20 +238,20 @@ fun EditorScreen(
                     .padding(top = 10.dp, bottom = 28.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                SectionCard("连接信息", Icons.Rounded.Computer) {
+                SectionCard(stringResource(R.string.editor_sec_conn), Icons.Rounded.Computer) {
                     ScreenPortField(
                         value = name,
                         onValueChange = { name = it },
-                        label = "名称（可选）",
-                        placeholder = "如：书房的 MacBook Pro",
+                        label = stringResource(R.string.editor_name_label),
+                        placeholder = stringResource(R.string.editor_name_hint),
                         modifier = Modifier.fillMaxWidth(),
                     )
                     Spacer(Modifier.height(10.dp))
                     ScreenPortField(
                         value = host,
                         onValueChange = { host = it },
-                        label = "Mac 地址",
-                        placeholder = "192.168.1.20、mac.local 或 Tailscale IP",
+                        label = stringResource(R.string.editor_host_label),
+                        placeholder = stringResource(R.string.editor_host_hint),
                         modifier = Modifier.fillMaxWidth(),
                     )
                     if (authMode != AuthMode.NONE) {
@@ -258,8 +260,8 @@ fun EditorScreen(
                             ScreenPortField(
                                 value = username,
                                 onValueChange = { username = it },
-                                label = "Mac 用户名",
-                                placeholder = "macOS 登录短名称",
+                                label = stringResource(R.string.cred_mac_user),
+                                placeholder = stringResource(R.string.editor_user_hint),
                                 modifier = Modifier.fillMaxWidth(),
                                 trailingIcon = {
                                     Icon(Icons.Rounded.Person, null, tint = TextTertiary)
@@ -270,8 +272,10 @@ fun EditorScreen(
                         ScreenPortField(
                             value = password,
                             onValueChange = { password = it },
-                            label = if (authMode == AuthMode.VNC_PASSWORD) "VNC 密码" else "Mac 登录密码",
-                            placeholder = "留空则连接时询问",
+                            label = stringResource(
+                                if (authMode == AuthMode.VNC_PASSWORD) R.string.cred_vnc_pass else R.string.cred_mac_pass,
+                            ),
+                            placeholder = stringResource(R.string.editor_pass_hint),
                             modifier = Modifier.fillMaxWidth(),
                             visualTransformation = if (showPassword) {
                                 VisualTransformation.None
@@ -290,30 +294,28 @@ fun EditorScreen(
                         )
                         Spacer(Modifier.height(7.dp))
                         Text(
-                            "凭据通过本机硬件密钥加密保存，不经过任何云端服务器。",
+                            stringResource(R.string.editor_keystore_note),
                             style = MaterialTheme.typography.labelSmall,
                             color = TextTertiary,
                         )
                     }
                 }
 
-                SectionCard("显示模式", Icons.Rounded.Computer) {
+                SectionCard(stringResource(R.string.editor_sec_display), Icons.Rounded.Computer) {
                     val vncOnly = authMode == AuthMode.VNC_PASSWORD || authMode == AuthMode.NONE
                     DisplayModeOption(
-                        title = "适配手机比例（虚拟屏 · 推荐）",
-                        subtitle = if (vncOnly) {
-                            "需要 Mac 账户密码登录；当前使用 VNC 密码，已切为保持 Mac 原屏"
-                        } else {
-                            "连接时自动按手机比例匹配分辨率（支持 Retina 2x），断开后自动恢复 Mac 原分辨率"
-                        },
+                        title = stringResource(R.string.editor_mode_virtual_title),
+                        subtitle = stringResource(
+                            if (vncOnly) R.string.editor_mode_virtual_vnc else R.string.editor_mode_virtual_sub,
+                        ),
                         selected = appleVirtualDisplay && !vncOnly,
                         enabled = !vncOnly,
                         onClick = { appleVirtualDisplay = true },
                     )
                     Spacer(Modifier.height(8.dp))
                     DisplayModeOption(
-                        title = "保持 Mac 原屏（物理屏）",
-                        subtitle = "不改动 Mac 显示器分辨率，按原样镜像查看与操作",
+                        title = stringResource(R.string.editor_mode_physical_title),
+                        subtitle = stringResource(R.string.editor_mode_physical_sub),
                         selected = !appleVirtualDisplay || vncOnly,
                         enabled = true,
                         onClick = { appleVirtualDisplay = false },
@@ -346,12 +348,12 @@ fun EditorScreen(
                         Spacer(Modifier.width(9.dp))
                         Column(Modifier.weight(1f)) {
                             Text(
-                                "高级选项",
+                                stringResource(R.string.editor_advanced_title),
                                 style = MaterialTheme.typography.titleMedium,
                                 color = TextPrimary,
                             )
                             Text(
-                                "备用地址、端口、VNC 密码、SSH 隧道、观察模式",
+                                stringResource(R.string.editor_advanced_sub),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = TextTertiary,
                             )
@@ -374,14 +376,14 @@ fun EditorScreen(
                                 ScreenPortField(
                                     value = fallbackHost,
                                     onValueChange = { fallbackHost = it },
-                                    label = "备用地址（可选）",
-                                    placeholder = "如 Tailscale IP 100.x.y.z",
+                                    label = stringResource(R.string.editor_fallback_label),
+                                    placeholder = stringResource(R.string.editor_fallback_hint),
                                     modifier = Modifier.weight(1.6f),
                                 )
                                 ScreenPortField(
                                     value = portText,
                                     onValueChange = { portText = it.filter(Char::isDigit).take(5) },
-                                    label = "端口",
+                                    label = stringResource(R.string.editor_port_label),
                                     placeholder = "5900",
                                     modifier = Modifier.weight(0.8f),
                                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
@@ -390,7 +392,7 @@ fun EditorScreen(
 
                             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Text(
-                                    "登录方式",
+                                    stringResource(R.string.editor_auth_label),
                                     style = MaterialTheme.typography.labelMedium,
                                     color = TextSecondary,
                                 )
@@ -399,12 +401,12 @@ fun EditorScreen(
                                     horizontalArrangement = Arrangement.spacedBy(7.dp),
                                 ) {
                                     ChoiceChip(
-                                        "Mac 账户（推荐）",
+                                        stringResource(R.string.editor_auth_mac),
                                         authMode == AuthMode.AUTO || authMode == AuthMode.MAC_ACCOUNT,
                                     ) {
                                         authMode = AuthMode.AUTO
                                     }
-                                    ChoiceChip("VNC 密码", authMode == AuthMode.VNC_PASSWORD) {
+                                    ChoiceChip(stringResource(R.string.editor_auth_vnc), authMode == AuthMode.VNC_PASSWORD) {
                                         authMode = AuthMode.VNC_PASSWORD
                                         appleVirtualDisplay = false
                                     }
@@ -414,12 +416,12 @@ fun EditorScreen(
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Column(Modifier.weight(1f)) {
                                     Text(
-                                        "通过 SSH 加密隧道连接",
+                                        stringResource(R.string.editor_ssh_title),
                                         style = MaterialTheme.typography.bodyMedium,
                                         color = TextPrimary,
                                     )
                                     Text(
-                                        "公网裸连请开启；局域网或 Tailscale 下关闭可降低延迟",
+                                        stringResource(R.string.editor_ssh_sub),
                                         style = MaterialTheme.typography.labelSmall,
                                         color = TextTertiary,
                                     )
@@ -447,14 +449,14 @@ fun EditorScreen(
                                     ScreenPortField(
                                         value = sshHost,
                                         onValueChange = { sshHost = it },
-                                        label = "SSH 主机（可选）",
-                                        placeholder = "默认同上",
+                                        label = stringResource(R.string.editor_ssh_host_label),
+                                        placeholder = stringResource(R.string.editor_ssh_host_hint),
                                         modifier = Modifier.weight(1.6f),
                                     )
                                     ScreenPortField(
                                         value = sshPortText,
                                         onValueChange = { sshPortText = it.filter(Char::isDigit).take(5) },
-                                        label = "SSH 端口",
+                                        label = stringResource(R.string.editor_ssh_port_label),
                                         placeholder = "22",
                                         modifier = Modifier.weight(0.8f),
                                         keyboardOptions = KeyboardOptions(
@@ -465,15 +467,15 @@ fun EditorScreen(
                                 ScreenPortField(
                                     value = sshUser,
                                     onValueChange = { sshUser = it },
-                                    label = "SSH 用户名",
-                                    placeholder = "Mac 登录名",
+                                    label = stringResource(R.string.editor_ssh_user_label),
+                                    placeholder = stringResource(R.string.editor_ssh_user_hint),
                                     modifier = Modifier.fillMaxWidth(),
                                 )
                                 Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                                    ChoiceChip("密码", sshAuth == SshAuth.PASSWORD) {
+                                    ChoiceChip(stringResource(R.string.editor_ssh_auth_pass), sshAuth == SshAuth.PASSWORD) {
                                         sshAuth = SshAuth.PASSWORD
                                     }
-                                    ChoiceChip("私钥", sshAuth == SshAuth.PRIVATE_KEY) {
+                                    ChoiceChip(stringResource(R.string.editor_ssh_auth_key), sshAuth == SshAuth.PRIVATE_KEY) {
                                         sshAuth = SshAuth.PRIVATE_KEY
                                     }
                                 }
@@ -481,8 +483,8 @@ fun EditorScreen(
                                     ScreenPortField(
                                         value = sshPassword,
                                         onValueChange = { sshPassword = it },
-                                        label = "SSH 密码",
-                                        placeholder = "留空则连接时询问",
+                                        label = stringResource(R.string.cred_ssh_pass),
+                                        placeholder = stringResource(R.string.editor_pass_hint),
                                         modifier = Modifier.fillMaxWidth(),
                                         visualTransformation = if (showSshPassword) {
                                             VisualTransformation.None
@@ -503,7 +505,7 @@ fun EditorScreen(
                                     ScreenPortField(
                                         value = sshKey,
                                         onValueChange = { sshKey = it },
-                                        label = "SSH 私钥",
+                                        label = stringResource(R.string.editor_ssh_key_label),
                                         placeholder = "-----BEGIN OPENSSH PRIVATE KEY-----",
                                         modifier = Modifier.fillMaxWidth(),
                                         singleLine = false,
@@ -520,11 +522,11 @@ fun EditorScreen(
                                                 modifier = Modifier.size(16.dp),
                                             )
                                             Spacer(Modifier.width(6.dp))
-                                            Text("导入私钥文件")
+                                            Text(stringResource(R.string.editor_ssh_import_key))
                                         }
                                         Spacer(Modifier.weight(1f))
                                         SmallPill(
-                                            if (sshKey.isBlank()) "未选择" else "已载入私钥",
+                                            stringResource(if (sshKey.isBlank()) R.string.editor_ssh_key_empty else R.string.editor_ssh_key_loaded),
                                             color = if (sshKey.isBlank()) TextTertiary else Success,
                                             background = SuccessSoft,
                                         )
@@ -532,7 +534,7 @@ fun EditorScreen(
                                     ScreenPortField(
                                         value = sshPassword,
                                         onValueChange = { sshPassword = it },
-                                        label = "私钥口令（可选）",
+                                        label = stringResource(R.string.editor_ssh_passphrase),
                                         modifier = Modifier.fillMaxWidth(),
                                         visualTransformation = if (showSshPassword) {
                                             VisualTransformation.None
@@ -555,12 +557,12 @@ fun EditorScreen(
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Column(Modifier.weight(1f)) {
                                     Text(
-                                        "观察模式",
+                                        stringResource(R.string.editor_view_only_title),
                                         style = MaterialTheme.typography.bodyMedium,
                                         color = TextPrimary,
                                     )
                                     Text(
-                                        "只看画面，不发送鼠标和键盘操作",
+                                        stringResource(R.string.editor_view_only_sub),
                                         style = MaterialTheme.typography.labelSmall,
                                         color = TextTertiary,
                                     )
@@ -603,7 +605,7 @@ fun EditorScreen(
                     ),
                 ) {
                     Text(
-                        if (editing) "保存修改" else "添加这台电脑",
+                        stringResource(if (editing) R.string.editor_btn_save_edit else R.string.editor_btn_add),
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold,
                     )
@@ -621,7 +623,7 @@ fun EditorScreen(
                             modifier = Modifier.size(17.dp),
                         )
                         Spacer(Modifier.width(6.dp))
-                        Text("删除这台电脑", color = Danger)
+                        Text(stringResource(R.string.editor_btn_delete), color = Danger)
                     }
                 }
                 Spacer(Modifier.height(6.dp))
@@ -632,18 +634,18 @@ fun EditorScreen(
     if (confirmDelete && onDelete != null) {
         AlertDialog(
             onDismissRequest = { confirmDelete = false },
-            title = { Text("删除这台电脑？") },
-            text = { Text("只会删除手机上的连接记录，不会影响 Mac。") },
+            title = { Text(stringResource(R.string.editor_delete_confirm_title)) },
+            text = { Text(stringResource(R.string.home_delete_body)) },
             confirmButton = {
                 TextButton(
                     onClick = {
                         confirmDelete = false
                         onDelete()
                     },
-                ) { Text("删除", color = Danger) }
+                ) { Text(stringResource(R.string.common_delete), color = Danger) }
             },
             dismissButton = {
-                TextButton(onClick = { confirmDelete = false }) { Text("取消") }
+                TextButton(onClick = { confirmDelete = false }) { Text(stringResource(R.string.common_cancel)) }
             },
         )
     }

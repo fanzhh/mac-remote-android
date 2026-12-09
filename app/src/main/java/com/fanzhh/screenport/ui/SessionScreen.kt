@@ -6,6 +6,7 @@ import android.content.ContextWrapper
 import android.content.Intent
 import android.view.WindowManager
 import android.widget.Toast
+import com.fanzhh.screenport.I18n
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
@@ -131,6 +132,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
@@ -146,6 +148,7 @@ import androidx.core.content.FileProvider
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import com.fanzhh.screenport.R
 import com.fanzhh.screenport.protocol.AuthMode
 import com.fanzhh.screenport.data.SessionMode
 import com.fanzhh.screenport.protocol.KeyModifiers
@@ -428,7 +431,7 @@ fun SessionScreen(
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: Exception) {
-            Toast.makeText(context, failure.message ?: "无法调整虚拟显示器分辨率", Toast.LENGTH_LONG).show()
+            Toast.makeText(context, failure.message ?: context.getString(R.string.session_resize_err), Toast.LENGTH_LONG).show()
         }
     }
     LaunchedEffect(session.phase, session.remoteWidth, session.remoteHeight, canvasSize) {
@@ -585,7 +588,7 @@ fun SessionScreen(
                 holdDraft = true
                 textFeedback = error
             } else if (wasHeld) {
-                textFeedback = "已写入连接，请查看远端画面。"
+                textFeedback = I18n.t(R.string.session_text_written, "Sent to Mac. Check the remote screen.")
             }
         }
     }
@@ -606,7 +609,7 @@ fun SessionScreen(
         if (session.phase == SessionPhase.ERROR && visibleDraft.isNotEmpty()) {
             editor = TextFieldValue(visibleDraft, TextRange(visibleDraft.length))
             holdDraft = true
-            textFeedback = "连接已断开，草稿已保留。"
+            textFeedback = I18n.t(R.string.session_text_disconnected, "Disconnected. Draft kept.")
         }
         if (keyboardVisible && (session.phase != SessionPhase.CONNECTED || session.viewOnly || inPip)) {
             closeKeyboard()
@@ -671,7 +674,7 @@ fun SessionScreen(
 
             if (session.phase == SessionPhase.CONNECTED) {
                 Text(
-                    "接收 ${formatRate(session.bytesPerSecond)}",
+                    stringResource(R.string.session_rx_rate, formatRate(session.bytesPerSecond)),
                     modifier = Modifier.align(Alignment.TopStart)
                         .statusBarsPadding()
                         .padding(start = 8.dp, top = 6.dp)
@@ -710,7 +713,7 @@ fun SessionScreen(
                     )
                     Spacer(Modifier.width(6.dp))
                     TextButton(onClick = { session.retry() }) {
-                        Text("重试", style = MaterialTheme.typography.labelMedium, color = Accent)
+                        Text(stringResource(R.string.common_retry), style = MaterialTheme.typography.labelMedium, color = Accent)
                     }
                     TextButton(
                         onClick = {
@@ -718,7 +721,7 @@ fun SessionScreen(
                             onExit()
                         },
                     ) {
-                        Text("断开", style = MaterialTheme.typography.labelMedium, color = Danger)
+                        Text(stringResource(R.string.common_disconnect), style = MaterialTheme.typography.labelMedium, color = Danger)
                     }
                 }
             }
@@ -891,11 +894,11 @@ fun SessionScreen(
                         Text(
                             text = when (session.phase) {
                                 SessionPhase.CONNECTED -> buildString {
-                                    append(if (session.usesVirtualDisplay) "虚拟屏" else "物理屏")
+                                    append(stringResource(if (session.usesVirtualDisplay) R.string.session_mode_virtual else R.string.session_mode_physical))
                                     append(" · ${session.remoteWidth}×${session.remoteHeight}")
                                 }
                                 SessionPhase.CONNECTING -> session.stage
-                                else -> "未连接"
+                                else -> stringResource(R.string.session_not_connected)
                             },
                             style = MaterialTheme.typography.labelSmall,
                             color = TextSecondary,
@@ -906,7 +909,7 @@ fun SessionScreen(
                         if (session.profile.sshEnabled) {
                             Icon(
                                 Icons.Rounded.Lock,
-                                contentDescription = "SSH 加密",
+                                contentDescription = "SSH",
                                 tint = Success,
                                 modifier = Modifier.size(11.dp),
                             )
@@ -928,7 +931,7 @@ fun SessionScreen(
                             )
                             Spacer(Modifier.width(6.dp))
                             SmallPill(
-                                text = "${session.activeColorBits}位",
+                                text = stringResource(R.string.session_color_bits, session.activeColorBits),
                                 color = Accent,
                                 background = AccentSoft,
                             )
@@ -936,13 +939,13 @@ fun SessionScreen(
                     }
                     HorizontalDivider(color = PanelBorder)
                     PopupToggle(
-                        label = "点输入区自动弹键盘",
+                        label = stringResource(R.string.session_menu_autokb),
                         icon = Icons.Rounded.Keyboard,
                         active = session.autoKeyboardOnText,
                         onClick = { session.updateAutoKeyboardOnText(!session.autoKeyboardOnText) },
                     )
                     PopupToggle(
-                        label = "直触模式（默认触控板）",
+                        label = stringResource(R.string.session_menu_direct),
                         icon = Icons.Rounded.TouchApp,
                         active = mode == SessionMode.DIRECT,
                         onClick = {
@@ -952,31 +955,31 @@ fun SessionScreen(
                         },
                     )
                     PopupToggle(
-                        label = "观察模式（仅查看）",
+                        label = stringResource(R.string.session_menu_view_only),
                         icon = Icons.Rounded.VisibilityOff,
                         active = session.viewOnly,
                         onClick = { session.toggleViewOnly() },
                     )
                     HorizontalDivider(color = PanelBorder)
-                    PopupAction("刷新画面", Icons.Rounded.Refresh) {
+                    PopupAction(stringResource(R.string.session_menu_refresh), Icons.Rounded.Refresh) {
                         railPopup = null
                         railExpanded = false
                         session.requestFullFrame()
                     }
                     if (onEnterPip != null) {
-                        PopupAction("画中画", Icons.Rounded.PictureInPictureAlt) {
+                        PopupAction(stringResource(R.string.session_menu_pip), Icons.Rounded.PictureInPictureAlt) {
                             railPopup = null
                             railExpanded = false
                             onEnterPip()
                         }
                     }
-                    PopupAction("导出诊断日志", Icons.Rounded.Share) {
+                    PopupAction(stringResource(R.string.session_menu_logs), Icons.Rounded.Share) {
                         railPopup = null
                         railExpanded = false
                         shareDiagnostics(context, session)
                     }
                     HorizontalDivider(color = PanelBorder)
-                    PopupAction("断开连接", Icons.Rounded.ArrowBack, danger = true) {
+                    PopupAction(stringResource(R.string.session_menu_disconnect), Icons.Rounded.ArrowBack, danger = true) {
                         railPopup = null
                         railExpanded = false
                         requestExit()
@@ -998,7 +1001,7 @@ fun SessionScreen(
                 ) {
                     RailIcon(
                         icon = Icons.Rounded.Tune,
-                        contentDescription = if (railExpanded) "收起控制栏" else "展开控制栏",
+                        contentDescription = stringResource(if (railExpanded) R.string.session_rail_collapse else R.string.session_rail_expand),
                         active = railExpanded,
                         onClick = {
                             if (railPopup != null) {
@@ -1010,7 +1013,7 @@ fun SessionScreen(
                     )
                     RailIcon(
                         icon = Icons.Rounded.Keyboard,
-                        contentDescription = "系统键盘",
+                        contentDescription = stringResource(R.string.session_rail_keyboard),
                         active = keyboardVisible,
                         enabled = !session.viewOnly,
                         onClick = {
@@ -1029,7 +1032,7 @@ fun SessionScreen(
                     )
                     RailIcon(
                         icon = if (transform.isZoomed) Icons.Rounded.ZoomOut else Icons.Rounded.ZoomIn,
-                        contentDescription = if (transform.isZoomed) "恢复全屏" else "一键放大",
+                        contentDescription = stringResource(if (transform.isZoomed) R.string.session_rail_zoom_out else R.string.session_rail_zoom_in),
                         active = transform.isZoomed,
                         enabled = session.phase == SessionPhase.CONNECTED && session.remoteWidth > 0,
                         onClick = {
@@ -1051,7 +1054,7 @@ fun SessionScreen(
                     if (railExpanded) {
                         RailIcon(
                             icon = Icons.Rounded.FitScreen,
-                            contentDescription = "显示与清晰度",
+                            contentDescription = stringResource(R.string.session_rail_display),
                             active = resolutionDialogVisible,
                             enabled = session.phase == SessionPhase.CONNECTED,
                             onClick = {
@@ -1063,7 +1066,7 @@ fun SessionScreen(
                         )
                         RailIcon(
                             icon = Icons.Rounded.MoreVert,
-                            contentDescription = "更多",
+                            contentDescription = stringResource(R.string.common_more),
                             active = railPopup == "menu",
                             onClick = { railPopup = if (railPopup == "menu") null else "menu" },
                         )
@@ -1121,13 +1124,13 @@ fun SessionScreen(
     if (exitConfirmVisible) {
         AlertDialog(
             onDismissRequest = { exitConfirmVisible = false },
-            title = { Text("结束远程会话？") },
+            title = { Text(stringResource(R.string.session_exit_title)) },
             text = {
                 Text(
                     if (session.phase == SessionPhase.CONNECTING) {
-                        "连接尚未完成，返回后将中止连接。"
+                        stringResource(R.string.session_exit_connecting)
                     } else {
-                        "返回将断开与 ${session.desktopName} 的连接。"
+                        stringResource(R.string.session_exit_connected, session.desktopName)
                     },
                 )
             },
@@ -1139,11 +1142,11 @@ fun SessionScreen(
                         onExit()
                     },
                 ) {
-                    Text("断开", color = Danger)
+                    Text(stringResource(R.string.common_disconnect), color = Danger)
                 }
             },
             dismissButton = {
-                TextButton(onClick = { exitConfirmVisible = false }) { Text("取消") }
+                TextButton(onClick = { exitConfirmVisible = false }) { Text(stringResource(R.string.common_cancel)) }
             },
         )
     }
@@ -1175,19 +1178,19 @@ private fun DisplayResolutionDialog(
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("显示与清晰度") },
+        title = { Text(stringResource(R.string.session_display_title)) },
         text = {
             Column(
                 Modifier.heightIn(max = 460.dp).verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Text(
-                    "显示模式",
+                    stringResource(R.string.session_display_mode_hdr),
                     style = MaterialTheme.typography.labelMedium,
                     color = TextSecondary,
                 )
                 PopupToggle(
-                    label = "适配手机比例（虚拟屏 · 推荐，断开恢复 Mac 原屏）",
+                    label = stringResource(R.string.session_display_virtual_opt),
                     icon = Icons.Rounded.Computer,
                     active = session.usesVirtualDisplay,
                     onClick = {
@@ -1198,7 +1201,7 @@ private fun DisplayResolutionDialog(
                     },
                 )
                 PopupToggle(
-                    label = "保持 Mac 原屏（不改显示器分辨率）",
+                    label = stringResource(R.string.session_display_physical_opt),
                     icon = Icons.Rounded.FitScreen,
                     active = !session.usesVirtualDisplay,
                     onClick = {
@@ -1211,18 +1214,18 @@ private fun DisplayResolutionDialog(
                 if (session.usesVirtualDisplay) {
                     HorizontalDivider(color = PanelBorder)
                     Text(
-                        "虚拟屏清晰度",
+                        stringResource(R.string.session_display_clarity_hdr),
                         style = MaterialTheme.typography.labelMedium,
                         color = TextSecondary,
                     )
                     PopupToggle(
-                        label = "标准清晰（省流量、更流畅）",
+                        label = stringResource(R.string.session_display_1x),
                         icon = Icons.Rounded.FitScreen,
                         active = !session.virtualHiDpi,
                         onClick = { session.selectVirtualHiDpi(false) },
                     )
                     PopupToggle(
-                        label = "高清 Retina（放大文字更锐利）",
+                        label = stringResource(R.string.session_display_2x),
                         icon = Icons.Rounded.FitScreen,
                         active = session.virtualHiDpi,
                         onClick = { session.selectVirtualHiDpi(true) },
@@ -1230,12 +1233,12 @@ private fun DisplayResolutionDialog(
                     if (presets.size > 1) {
                         HorizontalDivider(color = PanelBorder)
                         Text(
-                            "分辨率档位（当前 ${session.remoteWidth}×${session.remoteHeight}）",
+                            stringResource(R.string.session_display_res_hdr, session.remoteWidth, session.remoteHeight),
                             style = MaterialTheme.typography.labelMedium,
                             color = TextSecondary,
                         )
                         PopupToggle(
-                            label = "自动匹配网络",
+                            label = stringResource(R.string.session_display_res_auto),
                             icon = Icons.Rounded.FitScreen,
                             active = manualSize == null,
                             onClick = { onSelect(null) },
@@ -1252,14 +1255,14 @@ private fun DisplayResolutionDialog(
                 }
                 HorizontalDivider(color = PanelBorder)
                 Text(
-                    "画面放大（记住本机偏好）",
+                    stringResource(R.string.session_display_zoom_hdr),
                     style = MaterialTheme.typography.labelMedium,
                     color = TextSecondary,
                 )
                 listOf(
-                    "适合全屏（1.0x）" to 1.0f,
-                    "舒适放大（1.6x）" to 1.6f,
-                    "大字放大（2.0x）" to 2.0f,
+                    stringResource(R.string.session_zoom_fit) to 1.0f,
+                    stringResource(R.string.session_zoom_16) to 1.6f,
+                    stringResource(R.string.session_zoom_20) to 2.0f,
                 ).forEach { (label, factor) ->
                     PopupToggle(
                         label = label,
@@ -1270,7 +1273,7 @@ private fun DisplayResolutionDialog(
                 }
                 HorizontalDivider(color = PanelBorder)
                 Text(
-                    "传输画质（当前 ${session.activeColorBits} 位色）",
+                    stringResource(R.string.session_display_quality_hdr, session.activeColorBits),
                     style = MaterialTheme.typography.labelMedium,
                     color = TextSecondary,
                 )
@@ -1288,7 +1291,7 @@ private fun DisplayResolutionDialog(
             }
         },
         confirmButton = {},
-        dismissButton = { TextButton(onClick = onDismiss) { Text("关闭") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.common_close)) } },
     )
 }
 
@@ -1598,7 +1601,7 @@ private fun BottomMouseButtons(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         TranslucentMouseButton(
-            label = "左键",
+            label = stringResource(R.string.session_mouse_left),
             button = 1,
             modifier = Modifier.weight(1f),
             onPress = onPress,
@@ -1612,7 +1615,7 @@ private fun BottomMouseButtons(
                 .background(PanelBorder.copy(alpha = 0.45f)),
         )
         TranslucentMouseButton(
-            label = "右键",
+            label = stringResource(R.string.session_mouse_right),
             button = 4,
             modifier = Modifier.weight(1f),
             onPress = onPress,
@@ -1895,16 +1898,16 @@ private fun ImeKeyDock(
         if (collapsed) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = onExpand, modifier = Modifier.size(34.dp)) {
-                    Icon(Icons.Rounded.KeyboardArrowUp, contentDescription = "展开控制键", tint = TextSecondary)
+                    Icon(Icons.Rounded.KeyboardArrowUp, contentDescription = stringResource(R.string.session_kbd_controls), tint = TextSecondary)
                 }
                 Text(
-                    "控制键",
+                    stringResource(R.string.session_kbd_controls),
                     style = MaterialTheme.typography.labelSmall,
                     color = TextTertiary,
                     modifier = Modifier.weight(1f),
                 )
                 IconButton(onClick = onClose, modifier = Modifier.size(34.dp)) {
-                    Icon(Icons.Rounded.KeyboardHide, contentDescription = "收起键盘", tint = TextSecondary)
+                    Icon(Icons.Rounded.KeyboardHide, contentDescription = stringResource(R.string.session_kbd_hide), tint = TextSecondary)
                 }
             }
         } else {
@@ -1914,7 +1917,7 @@ private fun ImeKeyDock(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 IconButton(onClick = onCollapse, modifier = Modifier.size(34.dp)) {
-                    Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = "收起控制键", tint = TextSecondary)
+                    Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = stringResource(R.string.session_kbd_controls), tint = TextSecondary)
                 }
                 KeyCap("Esc", X11Keys.ESCAPE, onKey)
                 KeyCap("Tab", X11Keys.TAB, onKey)
@@ -1926,7 +1929,7 @@ private fun ImeKeyDock(
                 KeyCap("Del", X11Keys.DELETE, onKey)
                 KeyCap("⏎", X11Keys.RETURN, onKey)
                 TextButton(onClick = onShortcuts) {
-                    Text("快捷键", style = MaterialTheme.typography.labelSmall)
+                    Text(stringResource(R.string.session_kbd_shortcuts), style = MaterialTheme.typography.labelSmall)
                 }
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1938,7 +1941,7 @@ private fun ImeKeyDock(
                 Spacer(Modifier.width(4.dp))
                 ModifierKey("⇧", sticky.shift, onToggleShift)
                 val status = when {
-                    writing -> "正在输入…"
+                    writing -> stringResource(R.string.session_kbd_typing)
                     feedback != null -> feedback
                     else -> null
                 }
@@ -1969,12 +1972,13 @@ private fun ImeKeyDock(
                     )
                 }
                 Spacer(Modifier.width(5.dp))
+                val rightClickDesc = stringResource(R.string.session_mouse_right)
                 Box(
                     Modifier
                         .size(width = 36.dp, height = 32.dp)
                         .clip(RoundedCornerShape(10.dp))
                         .background(PanelSoft)
-                        .semantics { contentDescription = "鼠标右键" }
+                        .semantics { contentDescription = rightClickDesc }
                         .clickable(onClick = onRightClick),
                     contentAlignment = Alignment.Center,
                 ) {
@@ -1986,7 +1990,7 @@ private fun ImeKeyDock(
                 }
                 Spacer(Modifier.width(4.dp))
                 IconButton(onClick = onClose, modifier = Modifier.size(34.dp)) {
-                    Icon(Icons.Rounded.KeyboardHide, contentDescription = "收起键盘", tint = TextSecondary)
+                    Icon(Icons.Rounded.KeyboardHide, contentDescription = stringResource(R.string.session_kbd_hide), tint = TextSecondary)
                 }
             }
         }
@@ -2012,7 +2016,7 @@ private fun ConnectingOverlay(session: SessionViewModel, onCancel: () -> Unit) {
             )
             Spacer(Modifier.height(22.dp))
             Text(
-                if (session.profile.sshEnabled) "正在建立加密会话" else "正在连接 Mac",
+                stringResource(if (session.profile.sshEnabled) R.string.session_connecting_ssh else R.string.session_connecting_direct),
                 style = MaterialTheme.typography.headlineMedium,
                 color = TextPrimary,
             )
@@ -2039,13 +2043,13 @@ private fun ConnectingOverlay(session: SessionViewModel, onCancel: () -> Unit) {
             if (session.profile.authMode == AuthMode.AUTO) {
                 Spacer(Modifier.height(14.dp))
                 Text(
-                    "将优先使用 Mac 登录账户（Apple 认证），失败时回退到 VNC 密码。",
+                    stringResource(R.string.session_connecting_auto_hint),
                     style = MaterialTheme.typography.labelSmall,
                     color = TextTertiary,
                 )
             }
             Spacer(Modifier.height(26.dp))
-            TextButton(onClick = onCancel) { Text("取消") }
+            TextButton(onClick = onCancel) { Text(stringResource(R.string.common_cancel)) }
         }
     }
 }
@@ -2080,25 +2084,25 @@ private fun ErrorOverlay(session: SessionViewModel, hasTextDraft: Boolean, onRet
             }
             Spacer(Modifier.height(20.dp))
             Text(
-                "无法连接到这台 Mac",
+                stringResource(R.string.session_error_title),
                 style = MaterialTheme.typography.titleLarge,
                 color = TextPrimary,
             )
             Spacer(Modifier.height(10.dp))
             Text(
-                session.error ?: "未知错误",
+                session.error ?: stringResource(R.string.session_error_unknown),
                 style = MaterialTheme.typography.bodyMedium,
                 color = TextSecondary,
             )
             if (hasTextDraft) {
-                Text("文字草稿已保留，重连后可继续编辑或发送。", color = TextSecondary)
+                Text(stringResource(R.string.session_error_draft_kept), color = TextSecondary)
             }
             Spacer(Modifier.height(22.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 OutlinedButton(
                     onClick = onBack,
                     shape = RoundedCornerShape(13.dp),
-                ) { Text("返回") }
+                ) { Text(stringResource(R.string.common_back)) }
                 Button(
                     onClick = onRetry,
                     shape = RoundedCornerShape(13.dp),
@@ -2106,7 +2110,7 @@ private fun ErrorOverlay(session: SessionViewModel, hasTextDraft: Boolean, onRet
                         containerColor = Accent,
                         contentColor = OnAccent,
                     ),
-                ) { Text("重试") }
+                ) { Text(stringResource(R.string.common_retry)) }
             }
         }
     }
@@ -2117,45 +2121,45 @@ private fun ErrorOverlay(session: SessionViewModel, hasTextDraft: Boolean, onRet
 // ---------------------------------------------------------------------------
 
 private data class ShortcutItem(
-    val label: String,
+    val labelRes: Int,
     val detail: String,
     val keysym: Int,
     val modifiers: KeyModifiers,
 )
 
 private val shortcuts = listOf(
-    ShortcutItem("聚焦搜索", "Spotlight", ' '.code, KeyModifiers(meta = true)),
-    ShortcutItem("复制", "⌘C", 'c'.code, KeyModifiers(meta = true)),
-    ShortcutItem("粘贴", "⌘V", 'v'.code, KeyModifiers(meta = true)),
-    ShortcutItem("剪切", "⌘X", 'x'.code, KeyModifiers(meta = true)),
-    ShortcutItem("撤销", "⌘Z", 'z'.code, KeyModifiers(meta = true)),
-    ShortcutItem("全选", "⌘A", 'a'.code, KeyModifiers(meta = true)),
-    ShortcutItem("保存", "⌘S", 's'.code, KeyModifiers(meta = true)),
-    ShortcutItem("切换应用", "⌘Tab", X11Keys.TAB, KeyModifiers(meta = true)),
-    ShortcutItem("关闭窗口", "⌘W", 'w'.code, KeyModifiers(meta = true)),
-    ShortcutItem("退出应用", "⌘Q", 'q'.code, KeyModifiers(meta = true)),
-    ShortcutItem("调度中心", "F3", X11Keys.F3, KeyModifiers()),
-    ShortcutItem("显示桌面", "F11", X11Keys.F11, KeyModifiers()),
-    ShortcutItem("锁定屏幕", "⌃⌘Q", 'q'.code, KeyModifiers(ctrl = true, meta = true)),
-    ShortcutItem("截取全屏", "⌘⇧3", '3'.code, KeyModifiers(meta = true, shift = true)),
-    ShortcutItem("区域截图", "⌘⇧4", '4'.code, KeyModifiers(meta = true, shift = true)),
-    ShortcutItem("截图工具栏", "⌘⇧5", '5'.code, KeyModifiers(meta = true, shift = true)),
-    ShortcutItem("上一个桌面", "⌃←", X11Keys.LEFT, KeyModifiers(ctrl = true)),
-    ShortcutItem("下一个桌面", "⌃→", X11Keys.RIGHT, KeyModifiers(ctrl = true)),
-    ShortcutItem("表情与符号", "⌃⌘Space", ' '.code, KeyModifiers(ctrl = true, meta = true)),
+    ShortcutItem(R.string.sc_spotlight, "Spotlight", ' '.code, KeyModifiers(meta = true)),
+    ShortcutItem(R.string.sc_copy, "⌘C", 'c'.code, KeyModifiers(meta = true)),
+    ShortcutItem(R.string.sc_paste, "⌘V", 'v'.code, KeyModifiers(meta = true)),
+    ShortcutItem(R.string.sc_cut, "⌘X", 'x'.code, KeyModifiers(meta = true)),
+    ShortcutItem(R.string.sc_undo, "⌘Z", 'z'.code, KeyModifiers(meta = true)),
+    ShortcutItem(R.string.sc_select_all, "⌘A", 'a'.code, KeyModifiers(meta = true)),
+    ShortcutItem(R.string.sc_save, "⌘S", 's'.code, KeyModifiers(meta = true)),
+    ShortcutItem(R.string.sc_switch_app, "⌘Tab", X11Keys.TAB, KeyModifiers(meta = true)),
+    ShortcutItem(R.string.sc_close_win, "⌘W", 'w'.code, KeyModifiers(meta = true)),
+    ShortcutItem(R.string.sc_quit_app, "⌘Q", 'q'.code, KeyModifiers(meta = true)),
+    ShortcutItem(R.string.sc_mission, "F3", X11Keys.F3, KeyModifiers()),
+    ShortcutItem(R.string.sc_desktop, "F11", X11Keys.F11, KeyModifiers()),
+    ShortcutItem(R.string.sc_lock, "⌃⌘Q", 'q'.code, KeyModifiers(ctrl = true, meta = true)),
+    ShortcutItem(R.string.sc_shot_full, "⌘⇧3", '3'.code, KeyModifiers(meta = true, shift = true)),
+    ShortcutItem(R.string.sc_shot_area, "⌘⇧4", '4'.code, KeyModifiers(meta = true, shift = true)),
+    ShortcutItem(R.string.sc_shot_bar, "⌘⇧5", '5'.code, KeyModifiers(meta = true, shift = true)),
+    ShortcutItem(R.string.sc_prev_space, "⌃←", X11Keys.LEFT, KeyModifiers(ctrl = true)),
+    ShortcutItem(R.string.sc_next_space, "⌃→", X11Keys.RIGHT, KeyModifiers(ctrl = true)),
+    ShortcutItem(R.string.sc_emoji, "⌃⌘Space", ' '.code, KeyModifiers(ctrl = true, meta = true)),
 )
 
 @Composable
 private fun ShortcutsSheet(onShortcut: (Int, KeyModifiers) -> Unit) {
     Column(Modifier.padding(bottom = 20.dp)) {
         Text(
-            "macOS 快捷键",
+            stringResource(R.string.session_shortcuts_title),
             style = MaterialTheme.typography.titleLarge,
             color = TextPrimary,
             modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
         )
         Text(
-            "点击即可发送到远程 Mac",
+            stringResource(R.string.session_shortcuts_sub),
             style = MaterialTheme.typography.bodySmall,
             color = TextTertiary,
             modifier = Modifier.padding(horizontal = 20.dp),
@@ -2178,7 +2182,7 @@ private fun ShortcutsSheet(onShortcut: (Int, KeyModifiers) -> Unit) {
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        item.label,
+                        stringResource(item.labelRes),
                         style = MaterialTheme.typography.bodyMedium,
                         color = TextPrimary,
                         modifier = Modifier.weight(1f),
@@ -2193,7 +2197,7 @@ private fun ShortcutsSheet(onShortcut: (Int, KeyModifiers) -> Unit) {
 private fun shareDiagnostics(context: Context, session: SessionViewModel) {
     val file = java.io.File(context.cacheDir, "glassport-diagnostics.txt")
     val text = runCatching { session.writeDiagnostics(file) }.getOrElse { failure ->
-        Toast.makeText(context, failure.message ?: "无法写入诊断日志", Toast.LENGTH_LONG).show()
+        Toast.makeText(context, failure.message ?: context.getString(R.string.session_log_write_err), Toast.LENGTH_LONG).show()
         return
     }
     val share = Intent(Intent.ACTION_SEND).apply {
@@ -2203,9 +2207,9 @@ private fun shareDiagnostics(context: Context, session: SessionViewModel) {
         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
     }
     runCatching {
-        context.startActivity(Intent.createChooser(share, "导出诊断日志").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        context.startActivity(Intent.createChooser(share, context.getString(R.string.session_log_export_title)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }.onFailure {
-        Toast.makeText(context, "没有可用的分享应用，日志已写入 cache/glassport-diagnostics.txt", Toast.LENGTH_LONG).show()
+        Toast.makeText(context, context.getString(R.string.session_log_no_app), Toast.LENGTH_LONG).show()
     }
 }
 

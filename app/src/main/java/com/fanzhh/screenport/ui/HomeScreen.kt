@@ -80,13 +80,17 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.fanzhh.screenport.AppLanguage
 import com.fanzhh.screenport.AppMeta
+import com.fanzhh.screenport.I18n
+import com.fanzhh.screenport.R
 import com.fanzhh.screenport.data.ActivationResult
 import com.fanzhh.screenport.data.AppSettings
 import com.fanzhh.screenport.data.HostProfile
@@ -143,7 +147,7 @@ fun HomeScreen(
             ) {
                 Icon(Icons.Rounded.Add, contentDescription = null)
                 Spacer(Modifier.width(8.dp))
-                Text("添加电脑", fontWeight = FontWeight.SemiBold)
+                Text(stringResource(R.string.home_add_mac), fontWeight = FontWeight.SemiBold)
             }
         },
     ) { scaffoldPadding ->
@@ -164,8 +168,12 @@ fun HomeScreen(
                     item {
                         Spacer(Modifier.height(14.dp))
                         LicenseBanner(
-                            title = "14 天全功能试用已结束",
-                            subtitle = "已保存的电脑配置与密码完整保留 · 早鸟买断 ${AppMeta.EARLY_BIRD_PRICE_CN} / ${AppMeta.EARLY_BIRD_PRICE_GLOBAL} 永久使用",
+                            title = stringResource(R.string.license_banner_expired_title),
+                            subtitle = stringResource(
+                                R.string.license_banner_expired_sub,
+                                AppMeta.EARLY_BIRD_PRICE_CN,
+                                AppMeta.EARLY_BIRD_PRICE_GLOBAL,
+                            ),
                             expired = true,
                             onClick = { licenseDialogOpen = true },
                         )
@@ -174,8 +182,12 @@ fun HomeScreen(
                     item {
                         Spacer(Modifier.height(14.dp))
                         LicenseBanner(
-                            title = "免费试用剩余 ${licenseStatus.daysLeft} 天",
-                            subtitle = "一次性早鸟买断 ${AppMeta.EARLY_BIRD_PRICE_CN} / ${AppMeta.EARLY_BIRD_PRICE_GLOBAL} · 无订阅 · 含后续更新",
+                            title = stringResource(R.string.license_banner_active_title, licenseStatus.daysLeft),
+                            subtitle = stringResource(
+                                R.string.license_banner_active_sub,
+                                AppMeta.EARLY_BIRD_PRICE_CN,
+                                AppMeta.EARLY_BIRD_PRICE_GLOBAL,
+                            ),
                             expired = false,
                             onClick = { licenseDialogOpen = true },
                         )
@@ -184,7 +196,7 @@ fun HomeScreen(
                 item { Spacer(Modifier.height(18.dp)) }
 
                 item {
-                    SectionHeader(title = "我的电脑")
+                    SectionHeader(title = stringResource(R.string.home_my_macs))
                 }
                 item { Spacer(Modifier.height(10.dp)) }
 
@@ -209,7 +221,7 @@ fun HomeScreen(
                 item { Spacer(Modifier.height(14.dp)) }
                 item {
                     SectionHeader(
-                        title = "附近的 Mac",
+                        title = stringResource(R.string.home_nearby_macs),
                         trailing = {
                             TextButton(onClick = { onToggleScan(!scanning) }) {
                                 Icon(
@@ -220,7 +232,7 @@ fun HomeScreen(
                                 )
                                 Spacer(Modifier.width(4.dp))
                                 Text(
-                                    if (scanning) "停止" else "扫描",
+                                    stringResource(if (scanning) R.string.home_stop else R.string.home_scan),
                                     style = MaterialTheme.typography.labelMedium,
                                     color = Accent,
                                 )
@@ -279,18 +291,18 @@ fun HomeScreen(
     deleteHost?.let { host ->
         AlertDialog(
             onDismissRequest = { deleteHost = null },
-            title = { Text("删除“${host.displayName}”？") },
-            text = { Text("只会删除手机上的连接记录，不会影响 Mac。") },
+            title = { Text(stringResource(R.string.home_delete_title, host.displayName)) },
+            text = { Text(stringResource(R.string.home_delete_body)) },
             confirmButton = {
                 TextButton(
                     onClick = {
                         deleteHost = null
                         onDelete(host)
                     },
-                ) { Text("删除", color = Danger) }
+                ) { Text(stringResource(R.string.common_delete), color = Danger) }
             },
             dismissButton = {
-                TextButton(onClick = { deleteHost = null }) { Text("取消") }
+                TextButton(onClick = { deleteHost = null }) { Text(stringResource(R.string.common_cancel)) }
             },
         )
     }
@@ -315,11 +327,11 @@ private fun HomeHeader(onSettings: () -> Unit, onRefresh: () -> Unit, probing: B
                     color = Accent,
                 )
             } else {
-                Icon(Icons.Rounded.Refresh, contentDescription = "刷新状态", tint = TextSecondary)
+                Icon(Icons.Rounded.Refresh, contentDescription = stringResource(R.string.home_refresh_status), tint = TextSecondary)
             }
         }
         IconButton(onClick = onSettings) {
-            Icon(Icons.Rounded.Settings, contentDescription = "设置", tint = TextSecondary)
+            Icon(Icons.Rounded.Settings, contentDescription = stringResource(R.string.home_settings), tint = TextSecondary)
         }
     }
 }
@@ -351,7 +363,7 @@ private fun NearbyPanel(
                         color = TextSecondary,
                         modifier = Modifier.weight(1f),
                     )
-                    TextButton(onClick = onStartScan) { Text("重试", color = Accent) }
+                    TextButton(onClick = onStartScan) { Text(stringResource(R.string.common_retry), color = Accent) }
                 }
             }
 
@@ -394,7 +406,7 @@ private fun NearbyPanel(
                                 color = TextTertiary,
                             )
                         }
-                        SmallPill("添加", color = Accent, background = AccentSoft)
+                        SmallPill(stringResource(R.string.common_add), color = Accent, background = AccentSoft)
                     }
                     if (index != nearby.lastIndex) {
                         HorizontalDivider(color = PanelSoft)
@@ -410,7 +422,7 @@ private fun NearbyPanel(
                         )
                         Spacer(Modifier.width(8.dp))
                         Text(
-                            "仍在扫描局域网中的 Mac…",
+                            stringResource(R.string.home_scanning_still),
                             style = MaterialTheme.typography.labelSmall,
                             color = TextTertiary,
                         )
@@ -428,12 +440,12 @@ private fun NearbyPanel(
                     Spacer(Modifier.width(12.dp))
                     Column {
                         Text(
-                            "正在扫描局域网中的 Mac…",
+                            stringResource(R.string.home_scanning_title),
                             style = MaterialTheme.typography.bodyMedium,
                             color = TextPrimary,
                         )
                         Text(
-                            "请确认 Mac 与手机在同一 Wi-Fi，且已开启屏幕共享。",
+                            stringResource(R.string.home_scanning_hint),
                             style = MaterialTheme.typography.labelSmall,
                             color = TextTertiary,
                         )
@@ -446,12 +458,12 @@ private fun NearbyPanel(
                     Icon(Icons.Rounded.Wifi, null, tint = TextSecondary, modifier = Modifier.size(19.dp))
                     Spacer(Modifier.width(9.dp))
                     Text(
-                        "发现局域网中启用了屏幕共享的 Mac",
+                        stringResource(R.string.home_discover_idle),
                         style = MaterialTheme.typography.bodySmall,
                         color = TextSecondary,
                         modifier = Modifier.weight(1f),
                     )
-                    TextButton(onClick = onStartScan) { Text("扫描", color = Accent) }
+                    TextButton(onClick = onStartScan) { Text(stringResource(R.string.home_scan), color = Accent) }
                 }
             }
         }
@@ -479,10 +491,10 @@ private fun EmptyHostsPanel(onAdd: () -> Unit, onScan: () -> Unit) {
             Icon(Icons.Rounded.Computer, null, tint = Accent, modifier = Modifier.size(26.dp))
         }
         Spacer(Modifier.height(13.dp))
-        Text("还没有添加电脑", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+        Text(stringResource(R.string.home_empty_title), style = MaterialTheme.typography.titleMedium, color = TextPrimary)
         Spacer(Modifier.height(5.dp))
         Text(
-            "手动输入 Mac 的地址，或扫描附近开启了屏幕共享的 Mac。",
+            stringResource(R.string.home_empty_desc),
             style = MaterialTheme.typography.bodySmall,
             color = TextTertiary,
         )
@@ -494,7 +506,7 @@ private fun EmptyHostsPanel(onAdd: () -> Unit, onScan: () -> Unit) {
             ) {
                 Icon(Icons.Rounded.Search, null, Modifier.size(16.dp))
                 Spacer(Modifier.width(5.dp))
-                Text("扫描附近")
+                Text(stringResource(R.string.home_scan_nearby))
             }
             Button(
                 onClick = onAdd,
@@ -506,7 +518,7 @@ private fun EmptyHostsPanel(onAdd: () -> Unit, onScan: () -> Unit) {
             ) {
                 Icon(Icons.Rounded.Add, null, Modifier.size(16.dp))
                 Spacer(Modifier.width(5.dp))
-                Text("添加电脑")
+                Text(stringResource(R.string.home_add_mac))
             }
         }
     }
@@ -561,7 +573,7 @@ private fun HostCard(
                 if (host.viewOnly) {
                     Spacer(Modifier.width(6.dp))
                     SmallPill(
-                        "观察",
+                        stringResource(R.string.home_pill_view_only),
                         color = Warning,
                         background = WarningSoft,
                     )
@@ -578,16 +590,16 @@ private fun HostCard(
             Spacer(Modifier.height(7.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                 when (status) {
-                    true -> SmallPill("在线", color = Success, background = SuccessSoft)
-                    false -> SmallPill("离线", color = TextTertiary, background = PanelSoft)
+                    true -> SmallPill(stringResource(R.string.home_status_online), color = Success, background = SuccessSoft)
+                    false -> SmallPill(stringResource(R.string.home_status_offline), color = TextTertiary, background = PanelSoft)
                     null -> if (checking) {
-                        SmallPill("检测中", color = TextTertiary, background = PanelSoft)
+                        SmallPill(stringResource(R.string.home_status_checking), color = TextTertiary, background = PanelSoft)
                     }
                 }
                 if (host.appleVirtualDisplay && host.authMode != AuthMode.VNC_PASSWORD && host.authMode != AuthMode.NONE) {
-                    SmallPill("虚拟屏", color = Accent, background = AccentSoft)
+                    SmallPill(stringResource(R.string.home_pill_virtual), color = Accent, background = AccentSoft)
                 } else if (host.authMode == AuthMode.VNC_PASSWORD) {
-                    SmallPill("VNC 密码", color = TextSecondary)
+                    SmallPill(stringResource(R.string.home_pill_vnc_pass), color = TextSecondary)
                 }
                 if (host.sshEnabled) {
                     SmallPill("SSH", color = Success, background = SuccessSoft)
@@ -599,7 +611,7 @@ private fun HostCard(
         }
         Box {
             IconButton(onClick = { menuExpanded = true }) {
-                Icon(Icons.Rounded.MoreVert, contentDescription = "更多", tint = TextTertiary)
+                Icon(Icons.Rounded.MoreVert, contentDescription = stringResource(R.string.common_more), tint = TextTertiary)
             }
             DropdownMenu(
                 expanded = menuExpanded,
@@ -607,7 +619,7 @@ private fun HostCard(
                 containerColor = PanelSoft,
             ) {
                 DropdownMenuItem(
-                    text = { Text("编辑") },
+                    text = { Text(stringResource(R.string.common_edit)) },
                     leadingIcon = { Icon(Icons.Rounded.Edit, null) },
                     onClick = {
                         menuExpanded = false
@@ -615,7 +627,7 @@ private fun HostCard(
                     },
                 )
                 DropdownMenuItem(
-                    text = { Text("删除", color = Danger) },
+                    text = { Text(stringResource(R.string.common_delete), color = Danger) },
                     leadingIcon = { Icon(Icons.Rounded.Delete, null, tint = Danger) },
                     onClick = {
                         menuExpanded = false
@@ -641,17 +653,14 @@ private fun SetupHintPanel() {
             Icon(Icons.Rounded.Lightbulb, null, tint = Warning, modifier = Modifier.size(18.dp))
             Spacer(Modifier.width(8.dp))
             Text(
-                "让 Mac 准备好被访问",
+                stringResource(R.string.home_setup_title),
                 style = MaterialTheme.typography.titleMedium,
                 color = TextPrimary,
             )
         }
         Spacer(Modifier.height(9.dp))
         Text(
-            "1. 在 Mac 上打开 系统设置 → 通用 → 共享 → 屏幕共享\n" +
-                "2. 添加允许访问的用户，并记下 Mac 的局域网 IP\n" +
-                "3. 允许“屏幕共享”通过 Mac 防火墙；家庭网络外建议配合 VPN\n" +
-                "4. 公网访问可启用「远程登录」并通过 SSH 隧道加密，或使用 Tailscale",
+            stringResource(R.string.home_setup_steps),
             style = MaterialTheme.typography.bodySmall,
             color = TextTertiary,
             lineHeight = 20.sp,
@@ -687,7 +696,7 @@ private fun CredentialDialog(
         onDismissRequest = onDismiss,
         title = {
             Column {
-                Text("连接到 ${host.displayName}")
+                Text(stringResource(R.string.cred_title, host.displayName))
                 Text(
                     host.endpoint,
                     style = MaterialTheme.typography.labelSmall,
@@ -698,11 +707,9 @@ private fun CredentialDialog(
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 Text(
-                    if (host.authMode == AuthMode.VNC_PASSWORD) {
-                        "这台 Mac 使用 VNC 密码认证。"
-                    } else {
-                        "使用 Mac 的登录账户通过 Apple 认证（加密的 DH + AES 握手）。"
-                    },
+                    stringResource(
+                        if (host.authMode == AuthMode.VNC_PASSWORD) R.string.cred_vnc_hint else R.string.cred_ard_hint,
+                    ),
                     style = MaterialTheme.typography.bodySmall,
                     color = TextSecondary,
                 )
@@ -711,8 +718,8 @@ private fun CredentialDialog(
                     ScreenPortField(
                         value = username,
                         onValueChange = { username = it },
-                        label = "Mac 用户名",
-                        placeholder = "登录名，如 alice",
+                        label = stringResource(R.string.cred_mac_user),
+                        placeholder = stringResource(R.string.cred_mac_user_hint),
                         modifier = Modifier.fillMaxWidth(),
                         trailingIcon = {
                             Icon(Icons.Rounded.Person, null, tint = TextTertiary)
@@ -724,7 +731,9 @@ private fun CredentialDialog(
                     ScreenPortField(
                         value = password,
                         onValueChange = { password = it },
-                        label = if (host.authMode == AuthMode.VNC_PASSWORD) "VNC 密码" else "Mac 登录密码",
+                        label = stringResource(
+                            if (host.authMode == AuthMode.VNC_PASSWORD) R.string.cred_vnc_pass else R.string.cred_mac_pass,
+                        ),
                         modifier = Modifier.fillMaxWidth(),
                         visualTransformation = if (showPassword) {
                             VisualTransformation.None
@@ -747,8 +756,12 @@ private fun CredentialDialog(
                     ScreenPortField(
                         value = sshPassword,
                         onValueChange = { sshPassword = it },
-                        label = "SSH 密码",
-                        placeholder = "用于 ${host.sshUser.ifBlank { "SSH 用户" }}@${host.sshEndpoint}",
+                        label = stringResource(R.string.cred_ssh_pass),
+                        placeholder = stringResource(
+                            R.string.cred_ssh_pass_for,
+                            host.sshUser.ifBlank { "SSH" },
+                            host.sshEndpoint,
+                        ),
                         modifier = Modifier.fillMaxWidth(),
                         visualTransformation = if (showSshPassword) {
                             VisualTransformation.None
@@ -781,7 +794,7 @@ private fun CredentialDialog(
                         colors = CheckboxDefaults.colors(checkedColor = Accent),
                     )
                     Text(
-                        "记住凭据（Android Keystore 加密）",
+                        stringResource(R.string.cred_remember),
                         style = MaterialTheme.typography.labelSmall,
                         color = TextTertiary,
                     )
@@ -791,7 +804,7 @@ private fun CredentialDialog(
                         Icon(Icons.Rounded.Lock, null, tint = Success, modifier = Modifier.size(12.dp))
                         Spacer(Modifier.width(5.dp))
                         Text(
-                            "连接将通过 SSH 隧道加密",
+                            stringResource(R.string.cred_ssh_badge),
                             style = MaterialTheme.typography.labelSmall,
                             color = Success,
                         )
@@ -817,10 +830,10 @@ private fun CredentialDialog(
                     containerColor = Accent,
                     contentColor = OnAccent,
                 ),
-            ) { Text("连接") }
+            ) { Text(stringResource(R.string.common_connect)) }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("取消") }
+            TextButton(onClick = onDismiss) { Text(stringResource(R.string.common_cancel)) }
         },
     )
 }
@@ -833,11 +846,14 @@ private fun SettingsDialog(
     onChange: (AppSettings) -> Unit,
     onOpenLicense: () -> Unit,
 ) {
+    val context = LocalContext.current
     var changelogVisible by remember { mutableStateOf(false) }
+    var languageDialogVisible by remember { mutableStateOf(false) }
+    val currentLanguage = remember { I18n.savedLanguage(context) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("设置") },
+        title = { Text(stringResource(R.string.settings_title)) },
         text = {
             Column(
                 Modifier
@@ -862,10 +878,10 @@ private fun SettingsDialog(
                     Column(Modifier.weight(1f)) {
                         Text(
                             text = when (licenseStatus) {
-                                is LicenseStatus.Licensed -> "已永久激活（${licenseStatus.license.tierLabel}）"
-                                is LicenseStatus.TrialNotStarted -> "14 天全功能免费试用"
-                                is LicenseStatus.TrialActive -> "14 天试用中 · 剩余 ${licenseStatus.daysLeft} 天"
-                                is LicenseStatus.TrialExpired -> "14 天试用已到期"
+                                is LicenseStatus.Licensed -> stringResource(R.string.license_status_licensed, licenseStatus.license.tierLabel)
+                                is LicenseStatus.TrialNotStarted -> stringResource(R.string.license_status_not_started)
+                                is LicenseStatus.TrialActive -> stringResource(R.string.license_status_active, licenseStatus.daysLeft)
+                                is LicenseStatus.TrialExpired -> stringResource(R.string.license_status_expired)
                             },
                             style = MaterialTheme.typography.titleSmall,
                             color = when (licenseStatus) {
@@ -876,10 +892,14 @@ private fun SettingsDialog(
                         )
                         Text(
                             text = when (licenseStatus) {
-                                is LicenseStatus.Licensed -> "授权编号 #${licenseStatus.license.licenseId}"
-                                is LicenseStatus.TrialNotStarted -> "首次成功连接 Mac 后起算 · 点击输入激活码或买断"
-                                is LicenseStatus.TrialActive -> "一次性买断 ${AppMeta.EARLY_BIRD_PRICE_CN} / ${AppMeta.EARLY_BIRD_PRICE_GLOBAL} · 点击激活"
-                                is LicenseStatus.TrialExpired -> "点击购买早鸟买断或输入激活码解锁"
+                                is LicenseStatus.Licensed -> stringResource(R.string.license_sub_id, licenseStatus.license.licenseId)
+                                is LicenseStatus.TrialNotStarted -> stringResource(R.string.license_sub_not_started)
+                                is LicenseStatus.TrialActive -> stringResource(
+                                    R.string.license_sub_active,
+                                    AppMeta.EARLY_BIRD_PRICE_CN,
+                                    AppMeta.EARLY_BIRD_PRICE_GLOBAL,
+                                )
+                                is LicenseStatus.TrialExpired -> stringResource(R.string.license_sub_expired)
                             },
                             style = MaterialTheme.typography.labelSmall,
                             color = TextSecondary,
@@ -893,27 +913,56 @@ private fun SettingsDialog(
                     )
                 }
                 Spacer(Modifier.height(10.dp))
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable { languageDialogVisible = true }
+                        .padding(vertical = 8.dp, horizontal = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(stringResource(R.string.settings_language), style = MaterialTheme.typography.bodyMedium, color = TextPrimary)
+                        Text(
+                            if (currentLanguage == AppLanguage.SYSTEM) {
+                                stringResource(R.string.settings_language_system)
+                            } else {
+                                currentLanguage.nativeLabel
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = TextTertiary,
+                        )
+                    }
+                    Icon(
+                        Icons.Rounded.KeyboardArrowRight,
+                        contentDescription = null,
+                        tint = TextTertiary,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+                HorizontalDivider(color = PanelBorder)
+                Spacer(Modifier.height(6.dp))
                 SettingsToggle(
-                    title = "同步剪贴板",
-                    subtitle = "在手机和 Mac 之间自动双向同步纯文本",
+                    title = stringResource(R.string.settings_clipboard_title),
+                    subtitle = stringResource(R.string.settings_clipboard_sub),
                     checked = settings.clipboardSync,
                     onCheckedChange = { onChange(settings.copy(clipboardSync = it)) },
                 )
                 SettingsToggle(
-                    title = "点输入区自动弹键盘",
-                    subtitle = "检测到文本光标并单击时自动弹出系统键盘",
+                    title = stringResource(R.string.settings_autokb_title),
+                    subtitle = stringResource(R.string.settings_autokb_sub),
                     checked = settings.autoKeyboardOnText,
                     onCheckedChange = { onChange(settings.copy(autoKeyboardOnText = it)) },
                 )
                 SettingsToggle(
-                    title = "离开时进入画中画",
-                    subtitle = "切换到其他应用时悬浮显示远程画面",
+                    title = stringResource(R.string.settings_pip_title),
+                    subtitle = stringResource(R.string.settings_pip_sub),
                     checked = settings.pictureInPicture,
                     onCheckedChange = { onChange(settings.copy(pictureInPicture = it)) },
                 )
                 SettingsToggle(
-                    title = "保持屏幕常亮",
-                    subtitle = "会话期间不自动熄屏",
+                    title = stringResource(R.string.settings_awake_title),
+                    subtitle = stringResource(R.string.settings_awake_sub),
                     checked = settings.keepScreenOn,
                     onCheckedChange = { onChange(settings.copy(keepScreenOn = it)) },
                 )
@@ -929,9 +978,9 @@ private fun SettingsDialog(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Column(Modifier.weight(1f)) {
-                        Text("版本日志", style = MaterialTheme.typography.bodyMedium, color = TextPrimary)
+                        Text(stringResource(R.string.settings_changelog_title), style = MaterialTheme.typography.bodyMedium, color = TextPrimary)
                         Text(
-                            "查看 v${AppMeta.VERSION_NAME} 更新记录",
+                            stringResource(R.string.settings_changelog_sub, AppMeta.VERSION_NAME),
                             style = MaterialTheme.typography.labelSmall,
                             color = TextTertiary,
                         )
@@ -945,10 +994,13 @@ private fun SettingsDialog(
                 }
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    "${AppMeta.APP_NAME} v${AppMeta.VERSION_NAME}\n" +
-                        "官网：${AppMeta.WEBSITE_URL}\n" +
-                        "作者：${AppMeta.AUTHOR_EMAIL}\n\n" +
-                        "凭据仅加密保存在本机硬件安全区，直连 Mac 无云端中转。",
+                    stringResource(
+                        R.string.settings_about,
+                        AppMeta.APP_NAME,
+                        AppMeta.VERSION_NAME,
+                        AppMeta.WEBSITE_URL,
+                        AppMeta.AUTHOR_EMAIL,
+                    ),
                     style = MaterialTheme.typography.labelSmall,
                     color = TextTertiary,
                     lineHeight = 16.sp,
@@ -956,9 +1008,56 @@ private fun SettingsDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = onDismiss) { Text("完成") }
+            TextButton(onClick = onDismiss) { Text(stringResource(R.string.common_done)) }
         },
     )
+
+    if (languageDialogVisible) {
+        AlertDialog(
+            onDismissRequest = { languageDialogVisible = false },
+            title = { Text(stringResource(R.string.settings_language)) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    AppLanguage.entries.forEach { lang ->
+                        val selected = lang == currentLanguage
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(if (selected) AccentSoft else Color.Transparent)
+                                .clickable {
+                                    languageDialogVisible = false
+                                    if (lang != currentLanguage) {
+                                        I18n.setLanguage(context, lang)
+                                        onDismiss()
+                                        context.findActivity()?.recreate()
+                                    }
+                                }
+                                .padding(horizontal = 12.dp, vertical = 11.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = if (lang == AppLanguage.SYSTEM) {
+                                    stringResource(R.string.settings_language_system)
+                                } else {
+                                    lang.nativeLabel
+                                },
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = if (selected) Accent else TextPrimary,
+                                modifier = Modifier.weight(1f),
+                            )
+                            if (selected) {
+                                Icon(Icons.Rounded.Check, contentDescription = null, tint = Accent, modifier = Modifier.size(18.dp))
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { languageDialogVisible = false }) { Text(stringResource(R.string.common_close)) }
+            },
+        )
+    }
 
     if (changelogVisible) {
         ChangelogDialog(onDismiss = { changelogVisible = false })
@@ -998,7 +1097,7 @@ private fun LicenseBanner(
         }
         Spacer(Modifier.width(8.dp))
         Text(
-            text = if (expired) "去解锁" else "买断",
+            text = stringResource(if (expired) R.string.license_cta_unlock else R.string.license_cta_buy),
             style = MaterialTheme.typography.labelMedium,
             color = if (expired) Danger else Accent,
             fontWeight = FontWeight.SemiBold,
@@ -1016,12 +1115,16 @@ private fun LicenseDialog(
     var code by remember { mutableStateOf("") }
     var feedback by remember { mutableStateOf<String?>(null) }
 
-    fun openPurchaseUrl(url: String, regionLabel: String) {
+    fun openPurchaseUrl(url: String) {
         if (url.isNotBlank()) {
             runCatching {
                 context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             }.onFailure {
-                Toast.makeText(context, "无法打开浏览器，请联系 ${AppMeta.AUTHOR_EMAIL}", Toast.LENGTH_LONG).show()
+                Toast.makeText(
+                    context,
+                    context.getString(R.string.license_browser_error, AppMeta.AUTHOR_EMAIL),
+                    Toast.LENGTH_LONG,
+                ).show()
             }
         } else {
             runCatching {
@@ -1030,7 +1133,7 @@ private fun LicenseDialog(
             }
             Toast.makeText(
                 context,
-                "$regionLabel 购码页即将上线，已复制作者邮箱 ${AppMeta.AUTHOR_EMAIL}",
+                context.getString(R.string.license_checkout_coming, AppMeta.AUTHOR_EMAIL),
                 Toast.LENGTH_LONG,
             ).show()
         }
@@ -1038,7 +1141,7 @@ private fun LicenseDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("${AppMeta.APP_NAME} 永久买断") },
+        title = { Text(stringResource(R.string.license_dialog_title, AppMeta.APP_NAME)) },
         text = {
             Column(
                 Modifier
@@ -1057,12 +1160,12 @@ private fun LicenseDialog(
                             verticalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
                             Text(
-                                "已永久激活 · ${status.license.tierLabel}",
+                                stringResource(R.string.license_status_licensed, status.license.tierLabel),
                                 style = MaterialTheme.typography.titleSmall,
                                 color = Success,
                             )
                             Text(
-                                "授权编号：#${status.license.licenseId}\n本机已离线加密保存，断网亦可正常使用。",
+                                stringResource(R.string.license_active_detail, status.license.licenseId),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = TextSecondary,
                                 lineHeight = 18.sp,
@@ -1072,9 +1175,9 @@ private fun LicenseDialog(
 
                     else -> {
                         val headerText = when (status) {
-                            is LicenseStatus.TrialNotStarted -> "当前享受 14 天全功能免费试用（首次成功连接 Mac 后开始计时）"
-                            is LicenseStatus.TrialActive -> "当前免费试用剩余 ${status.daysLeft} 天，全部功能已开放"
-                            is LicenseStatus.TrialExpired -> "14 天全功能试用已结束，已保存主机配置完整保留，激活后立即可继续连接"
+                            is LicenseStatus.TrialNotStarted -> stringResource(R.string.license_header_not_started)
+                            is LicenseStatus.TrialActive -> stringResource(R.string.license_header_active, status.daysLeft)
+                            is LicenseStatus.TrialExpired -> stringResource(R.string.license_header_expired)
                             is LicenseStatus.Licensed -> ""
                         }
                         Text(
@@ -1092,12 +1195,20 @@ private fun LicenseDialog(
                             verticalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
                             Text(
-                                "早鸟一次性买断：${AppMeta.EARLY_BIRD_PRICE_CN} / ${AppMeta.EARLY_BIRD_PRICE_GLOBAL}",
+                                stringResource(
+                                    R.string.license_offer_title,
+                                    AppMeta.EARLY_BIRD_PRICE_CN,
+                                    AppMeta.EARLY_BIRD_PRICE_GLOBAL,
+                                ),
                                 style = MaterialTheme.typography.titleSmall,
                                 color = Accent,
                             )
                             Text(
-                                "原价 ${AppMeta.REGULAR_PRICE_CN} / ${AppMeta.REGULAR_PRICE_GLOBAL} · 无订阅 · 无广告 · 无云端中转 · 离线永久可用 · 7 天不兼容全额退款",
+                                stringResource(
+                                    R.string.license_offer_sub,
+                                    AppMeta.REGULAR_PRICE_CN,
+                                    AppMeta.REGULAR_PRICE_GLOBAL,
+                                ),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = TextSecondary,
                                 lineHeight = 16.sp,
@@ -1105,24 +1216,24 @@ private fun LicenseDialog(
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Button(
-                                onClick = { openPurchaseUrl(AppMeta.PURCHASE_URL_CN, "国内微信/支付宝") },
+                                onClick = { openPurchaseUrl(AppMeta.PURCHASE_URL_CN) },
                                 modifier = Modifier.weight(1f),
                                 shape = RoundedCornerShape(12.dp),
                                 colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = OnAccent),
                             ) {
-                                Text("微信/支付宝 ${AppMeta.EARLY_BIRD_PRICE_CN}", maxLines = 1)
+                                Text(stringResource(R.string.license_buy_cn, AppMeta.EARLY_BIRD_PRICE_CN), maxLines = 1)
                             }
                             OutlinedButton(
-                                onClick = { openPurchaseUrl(AppMeta.PURCHASE_URL_GLOBAL, "海外") },
+                                onClick = { openPurchaseUrl(AppMeta.PURCHASE_URL_GLOBAL) },
                                 modifier = Modifier.weight(1f),
                                 shape = RoundedCornerShape(12.dp),
                             ) {
-                                Text("USD ${AppMeta.EARLY_BIRD_PRICE_GLOBAL}", maxLines = 1)
+                                Text(stringResource(R.string.license_buy_global, AppMeta.EARLY_BIRD_PRICE_GLOBAL), maxLines = 1)
                             }
                         }
                         HorizontalDivider(color = PanelBorder)
                         Text(
-                            "已有激活码？粘贴后离线秒验激活：",
+                            stringResource(R.string.license_have_key),
                             style = MaterialTheme.typography.labelMedium,
                             color = TextPrimary,
                         )
@@ -1132,7 +1243,7 @@ private fun LicenseDialog(
                                 code = it
                                 feedback = null
                             },
-                            label = "激活码",
+                            label = stringResource(R.string.license_key_label),
                             placeholder = "GP1-...",
                             modifier = Modifier.fillMaxWidth(),
                             singleLine = false,
@@ -1147,7 +1258,7 @@ private fun LicenseDialog(
                                     is ActivationResult.Success -> {
                                         Toast.makeText(
                                             context,
-                                            "激活成功！感谢支持 ${AppMeta.APP_NAME}",
+                                            context.getString(R.string.license_activated_toast, AppMeta.APP_NAME),
                                             Toast.LENGTH_LONG,
                                         ).show()
                                         onDismiss()
@@ -1161,14 +1272,14 @@ private fun LicenseDialog(
                             shape = RoundedCornerShape(12.dp),
                             colors = ButtonDefaults.buttonColors(containerColor = Success, contentColor = OnAccent),
                         ) {
-                            Text("立即激活")
+                            Text(stringResource(R.string.license_activate_btn))
                         }
                     }
                 }
             }
         },
         confirmButton = {
-            TextButton(onClick = onDismiss) { Text("关闭") }
+            TextButton(onClick = onDismiss) { Text(stringResource(R.string.common_close)) }
         },
     )
 }
@@ -1177,7 +1288,7 @@ private fun LicenseDialog(
 private fun ChangelogDialog(onDismiss: () -> Unit) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("版本日志") },
+        title = { Text(stringResource(R.string.settings_changelog_title)) },
         text = {
             Column(
                 Modifier
@@ -1205,7 +1316,7 @@ private fun ChangelogDialog(onDismiss: () -> Unit) {
             }
         },
         confirmButton = {
-            TextButton(onClick = onDismiss) { Text("关闭") }
+            TextButton(onClick = onDismiss) { Text(stringResource(R.string.common_close)) }
         },
     )
 }

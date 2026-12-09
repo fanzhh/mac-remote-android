@@ -16,6 +16,8 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.unit.IntSize
+import com.fanzhh.screenport.I18n
+import com.fanzhh.screenport.R
 import com.fanzhh.screenport.data.AppSettings
 import com.fanzhh.screenport.data.ChinesePasteChannel
 import com.fanzhh.screenport.data.HostProfile
@@ -68,10 +70,12 @@ import kotlin.math.roundToInt
 
 enum class SessionPhase { CONNECTING, CONNECTED, ERROR, CLOSED }
 
-enum class QualityMode(val label: String, val fixedFormat: RfbPixelFormat?) {
-    AUTO("自动（推荐）", null),
-    HIGH("高清 32 位", RfbPixelFormat.TRUE_COLOR_32),
-    BALANCED("流畅 16 位", RfbPixelFormat.RGB565_16),
+enum class QualityMode(val labelRes: Int, private val fallbackLabel: String, val fixedFormat: RfbPixelFormat?) {
+    AUTO(R.string.quality_auto, "Auto (Recommended)", null),
+    HIGH(R.string.quality_high, "High (32-bit)", RfbPixelFormat.TRUE_COLOR_32),
+    BALANCED(R.string.quality_balanced, "Smooth (16-bit)", RfbPixelFormat.RGB565_16);
+
+    val label: String get() = I18n.t(labelRes, fallbackLabel)
 }
 
 internal fun initialPixelFormatFor(mode: QualityMode, lanHost: Boolean): RfbPixelFormat =
@@ -441,7 +445,7 @@ class SessionViewModel(
     fun switchVirtualDisplay(enabled: Boolean) {
         if (enabled == usesVirtualDisplay) return
         if (enabled && (profile.authMode == AuthMode.VNC_PASSWORD || profile.authMode == AuthMode.NONE)) {
-            displayNotice = "适配手机虚拟屏需要使用 Mac 账户密码登录"
+            displayNotice = I18n.t(R.string.notice_virtual_needs_account, "Virtual display requires macOS account login")
             return
         }
         usesVirtualDisplay = enabled
@@ -450,7 +454,11 @@ class SessionViewModel(
         remoteCursor = null
         remoteWidth = 0
         remoteHeight = 0
-        displayNotice = if (enabled) "正在切换为适配手机虚拟屏…" else "正在释放虚拟屏并恢复 Mac 原屏…"
+        displayNotice = if (enabled) {
+            I18n.t(R.string.notice_switching_virtual, "Switching to phone-fitted virtual display…")
+        } else {
+            I18n.t(R.string.notice_switching_physical, "Releasing virtual display and restoring Mac screen…")
+        }
         persistHostPreference { it.copy(appleVirtualDisplay = enabled) }
         recordDiagnostic(if (enabled) "会话内切换为适配手机虚拟屏" else "会话内切换为保持 Mac 原屏")
         if (phase != SessionPhase.CONNECTED || transport == null) return
@@ -484,7 +492,7 @@ class SessionViewModel(
     var phase by mutableStateOf(SessionPhase.CONNECTING)
         private set
 
-    var stage by mutableStateOf("正在准备连接…")
+    var stage by mutableStateOf(I18n.t(R.string.stage_preparing, "Preparing connection…"))
         private set
 
     var error by mutableStateOf<String?>(null)
@@ -678,7 +686,7 @@ class SessionViewModel(
                 reconnecting = false
                 reconnectAttempt = 0
                 phase = SessionPhase.CONNECTED
-                stage = "已连接"
+                stage = I18n.t(R.string.stage_connected, "Connected")
                 onFirstConnected?.invoke()
                 startStats()
                 startRemoteClipboardPolling(connection)
@@ -688,7 +696,7 @@ class SessionViewModel(
         override fun onAuthenticated(method: String) {
             postForConnection(connection) {
                 authMethod = method
-                stage = "认证成功，正在加载画面…"
+                stage = I18n.t(R.string.stage_auth_ok, "Authenticated, loading screen…")
             }
         }
 
@@ -765,10 +773,10 @@ class SessionViewModel(
         }
         val connection = connectionId
         stage = when {
-            isAutoReconnect -> "正在自动重连（$reconnectAttempt/$maxReconnectAttempts）…"
-            profile.fallbackHost.isNotBlank() -> "正在优选可达地址…"
-            profile.sshEnabled -> "正在通过 SSH 建立隧道…"
-            else -> "正在连接 ${profile.endpoint}…"
+            isAutoReconnect -> I18n.t(R.string.stage_reconnecting, "Reconnecting (%1\$d/%2\$d)…", reconnectAttempt, maxReconnectAttempts)
+            profile.fallbackHost.isNotBlank() -> I18n.t(R.string.stage_probing, "Finding reachable address…")
+            profile.sshEnabled -> I18n.t(R.string.stage_ssh, "Establishing SSH tunnel…")
+            else -> I18n.t(R.string.stage_connecting_to, "Connecting to %1\$s…", profile.endpoint)
         }
         error = null
         authMethod = ""
@@ -791,9 +799,9 @@ class SessionViewModel(
                         activeEndpoint = resolvedProfile.endpoint
                         if (!isAutoReconnect) {
                             stage = if (resolvedProfile.sshEnabled) {
-                                "正在通过 SSH 建立隧道…"
+                                I18n.t(R.string.stage_ssh, "Establishing SSH tunnel…")
                             } else {
-                                "正在连接 ${resolvedProfile.endpoint}…"
+                                I18n.t(R.string.stage_connecting_to, "Connecting to %1\$s…", resolvedProfile.endpoint)
                             }
                         }
                     }
@@ -822,7 +830,7 @@ class SessionViewModel(
                         newSocket.soTimeout = 20_000
                         val counter = CountingInputStream(newSocket.getInputStream())
                         if (firstAttempt && !isAutoReconnect) {
-                            postForConnection(connection) { stage = "正在协商屏幕共享协议…" }
+                            postForConnection(connection) { stage = I18n.t(R.string.stage_negotiating, "Negotiating Screen Sharing…") }
                         }
                         val newClient = RfbClient(
                             rawInput = counter,
@@ -879,16 +887,16 @@ class SessionViewModel(
                                         remoteCursor = null
                                         remoteWidth = 0
                                         remoteHeight = 0
-                                        displayNotice = "当前主机不支持虚拟屏，已自动切换为保持 Mac 原屏"
-                                        stage = "正在切换为 Mac 原屏…"
+                                        displayNotice = I18n.t(R.string.notice_fallback_physical, "Virtual display not supported on this host; switched to native Mac screen")
+                                        stage = I18n.t(R.string.stage_switching_native, "Switching to native Mac screen…")
                                     }
                                 } else {
                                     throw unsupported
                                 }
                             } catch (failure: EOFException) {
-                                throw RfbException("屏幕共享在握手时提前关闭。请检查 Mac 的屏幕共享和端口 ${resolvedProfile.port}。", failure)
+                                throw RfbException(I18n.t(R.string.err_handshake_eof, "Screen Sharing closed during handshake (port %1\$d).", resolvedProfile.port), failure)
                             } catch (failure: SocketTimeoutException) {
-                                throw RfbException("屏幕共享握手超时。请检查 Mac 的屏幕共享和端口 ${resolvedProfile.port}。", failure)
+                                throw RfbException(I18n.t(R.string.err_handshake_timeout, "Screen Sharing handshake timed out (port %1\$d).", resolvedProfile.port), failure)
                             }
                             if (modeSwitchTo == null) {
                                 newSocket.soTimeout = 0
@@ -943,7 +951,7 @@ class SessionViewModel(
                         break
                     }
                 }
-                handleDisconnect(connection, null, "服务器关闭了屏幕共享连接，请重试。")
+                handleDisconnect(connection, null, I18n.t(R.string.err_server_closed, "The Mac closed the Screen Sharing connection. Please retry."))
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
@@ -966,7 +974,7 @@ class SessionViewModel(
                 reconnectAttempt = nextAttempt
                 reconnecting = true
                 error = null
-                stage = "连接中断，正在自动重连（$nextAttempt/$maxReconnectAttempts）…"
+                stage = I18n.t(R.string.stage_reconnecting, "Reconnecting (%1\$d/%2\$d)…", nextAttempt, maxReconnectAttempts)
                 recordDiagnostic("自动重连计划 $nextAttempt/$maxReconnectAttempts: $message")
                 teardownForReconnect()
                 reconnectJob?.cancel()
@@ -1006,7 +1014,7 @@ class SessionViewModel(
         teardown()
         stopStats()
         phase = SessionPhase.CLOSED
-        stage = "已断开连接"
+        stage = I18n.t(R.string.stage_disconnected, "Disconnected")
     }
 
     fun close() {
@@ -1041,7 +1049,7 @@ class SessionViewModel(
             counting = null
         }
         stopStats()
-        pendingText?.let { finishText(it, "连接已中断，草稿已保留，正在自动重连…") }
+        pendingText?.let { finishText(it, I18n.t(R.string.session_text_reconnecting, "Connection interrupted. Draft kept while reconnecting…")) }
         textFrameProbe.set(null)
         transport?.let(::closeTransport)
         transport = null
@@ -1074,7 +1082,7 @@ class SessionViewModel(
         }
         lastRequestedVirtualSize = null
         stopStats()
-        pendingText?.let { finishText(it, "连接已断开，草稿已保留。重试前请检查远端输入。") }
+        pendingText?.let { finishText(it, I18n.t(R.string.session_text_disconnected, "Disconnected. Draft kept.")) }
         textFrameProbe.set(null)
         lastPointerClick = null
         transport?.let(::closeTransport)
@@ -1129,19 +1137,35 @@ class SessionViewModel(
     private fun humanize(t: Throwable): String {
         val message = t.message.orEmpty().trim()
         return when (t) {
-            is RfbException -> message.ifBlank { "远程桌面协议错误" }
+            is RfbException -> localizeRfbError(message)
             is SshConnectionException -> message
-            is EOFException -> "屏幕共享连接已断开。请确认 Mac 在线，然后重试。"
+            is EOFException -> I18n.t(R.string.err_eof, "Screen Sharing disconnected. Make sure your Mac is awake and retry.")
             is SocketTimeoutException ->
-                "连接超时。请确认 Mac 已开机、与手机处于同一网络，并已打开屏幕共享。"
+                I18n.t(R.string.err_timeout, "Connection timed out. Ensure your Mac is awake and Screen Sharing is enabled.")
             is ConnectException ->
-                "无法连接到 ${profile.endpoint}。请检查地址/端口，以及 Mac 的“屏幕共享”是否已开启。"
+                I18n.t(R.string.err_refused, "Unable to connect to %1\$s. Check address/port and macOS Screen Sharing.", profile.endpoint)
             is UnknownHostException ->
-                "找不到主机 ${profile.host}。请检查地址拼写，或在路由器上确认 Mac 的 IP。"
+                I18n.t(R.string.err_unknown_host, "Cannot find host %1\$s. Check the address or Mac IP.", profile.host)
             is NoRouteToHostException ->
-                "网络不可达。请确认手机与 Mac 连接的是同一个 Wi-Fi。"
-            is IOException -> "远程连接已中断。请确认网络及 Mac 在线，然后重试。"
-            else -> if (message.isBlank()) "连接失败（${t.javaClass.simpleName}）" else "连接失败：$message"
+                I18n.t(R.string.err_no_route, "Network unreachable. Make sure your phone and Mac are on the same Wi-Fi or Tailscale.")
+            is IOException -> I18n.t(R.string.err_io, "Connection interrupted. Check your network and Mac, then retry.")
+            else -> I18n.t(R.string.err_generic, "Connection failed: %1\$s", message.ifBlank { t.javaClass.simpleName })
+        }
+    }
+
+    private fun localizeRfbError(message: String): String {
+        if (message.isBlank()) return I18n.t(R.string.err_rfb_generic, "Remote desktop protocol error")
+        return when {
+            message == "服务器拒绝连接" -> I18n.t(R.string.err_rfb_server_rejected, "The Mac rejected the connection.")
+            message == "这台 Mac 需要登录账户，请填写用户名和密码" || message == "Apple 认证需要 Mac 用户名和登录密码" ->
+                I18n.t(R.string.err_rfb_needs_mac_account, "This Mac requires a macOS login username and password.")
+            message == "这台 Mac 需要密码" || message == "请填写 VNC 密码" ->
+                I18n.t(R.string.err_rfb_needs_vnc_password, "This Mac requires a VNC password.")
+            message.startsWith("认证失败（错误码 ") -> {
+                val code = message.substringAfter("认证失败（错误码 ").substringBefore("）").toIntOrNull() ?: 1
+                I18n.t(R.string.err_rfb_auth_failed, "Authentication failed (code %1\$d).", code)
+            }
+            else -> message
         }
     }
 
@@ -1759,11 +1783,11 @@ class SessionViewModel(
     fun sendText(text: String, typeOnly: Boolean, onComplete: (String?) -> Unit) {
         val client = rfb
         if (client == null || phase != SessionPhase.CONNECTED || viewOnly) {
-            onComplete("会话无法发送文本，草稿已保留。")
+            onComplete(I18n.t(R.string.session_text_cannot_send, "Cannot send text right now. Draft kept."))
             return
         }
         if (pendingText != null) {
-            onComplete("已有文字正在发送，草稿已保留。")
+            onComplete(I18n.t(R.string.session_text_busy, "Another text send is in progress. Draft kept."))
             return
         }
         val useKeys = typeOnly || text.all { it in ' '..'~' || it == '\n' || it == '\t' || it == '\r' }
@@ -1786,12 +1810,12 @@ class SessionViewModel(
         recordDiagnostic("文本提交 len=${text.length} channel=$channel")
         if (chineseViaSsh) {
             if (clipboardExecutor.isShutdown) {
-                finishText(write, "会话已断开，草稿已保留。")
+                finishText(write, I18n.t(R.string.session_text_disconnected, "Disconnected. Draft kept."))
                 return
             }
             clipboardExecutor.execute {
                 if (connection != connectionId || rfb !== client) {
-                    postForConnection(connection) { finishText(write, "会话已断开，草稿已保留。") }
+                    postForConnection(connection) { finishText(write, I18n.t(R.string.session_text_disconnected, "Disconnected. Draft kept.")) }
                     return@execute
                 }
                 val started = System.nanoTime()
@@ -1814,7 +1838,7 @@ class SessionViewModel(
                     return@execute
                 }
                 if (connection != connectionId || rfb !== client || inputExecutor.isShutdown) {
-                    postForConnection(connection) { finishText(write, "会话已断开，草稿已保留。") }
+                    postForConnection(connection) { finishText(write, I18n.t(R.string.session_text_disconnected, "Disconnected. Draft kept.")) }
                     return@execute
                 }
                 enqueueInput(client) { active ->
@@ -1825,7 +1849,7 @@ class SessionViewModel(
                         val writtenAt = System.nanoTime()
                         if (connection == connectionId) textFrameProbe.set(TextFrameProbe(connection, writtenAt))
                     } catch (failure: Exception) {
-                        error = "发送中断，草稿已保留。重试前请检查远端输入。"
+                        error = I18n.t(R.string.session_text_interrupted, "Send interrupted. Draft kept. Check remote input before retrying.")
                         if (failure is IOException || failure is InterruptedException) throw failure
                     } finally {
                         val elapsed = (System.nanoTime() - started) / 1_000_000
@@ -1874,7 +1898,7 @@ class SessionViewModel(
                 )
                 postForConnection(connection) { finishText(write, error) }
             }
-        }) finishText(write, "会话已断开，草稿已保留。")
+        }) finishText(write, I18n.t(R.string.session_text_disconnected, "Disconnected. Draft kept."))
     }
 
     private fun writeTextKeys(client: RfbClient, text: String) {

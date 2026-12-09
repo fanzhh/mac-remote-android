@@ -1,5 +1,7 @@
 package com.fanzhh.screenport.data
 
+import com.fanzhh.screenport.I18n
+import com.fanzhh.screenport.R
 import net.i2p.crypto.eddsa.EdDSAEngine
 import net.i2p.crypto.eddsa.EdDSAPrivateKey
 import net.i2p.crypto.eddsa.EdDSAPublicKey
@@ -14,9 +16,9 @@ data class VerifiedLicense(
 ) {
     val tierLabel: String
         get() = when (tierCode) {
-            "E" -> "早鸟永久买断"
-            "F" -> "创始永久买断"
-            else -> "永久买断"
+            "E" -> I18n.t(R.string.license_tier_early, "早鸟永久买断")
+            "F" -> I18n.t(R.string.license_tier_founder, "创始永久买断")
+            else -> I18n.t(R.string.license_tier_standard, "永久买断")
         }
 }
 

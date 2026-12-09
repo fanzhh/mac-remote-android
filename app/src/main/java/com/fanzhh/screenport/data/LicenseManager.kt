@@ -4,6 +4,8 @@ import android.content.Context
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.fanzhh.screenport.I18n
+import com.fanzhh.screenport.R
 
 sealed interface ActivationResult {
     data class Success(val license: VerifiedLicense) : ActivationResult
@@ -63,10 +65,10 @@ class LicenseManager(context: Context) {
     fun activate(rawCode: String): ActivationResult = synchronized(lock) {
         val trimmed = rawCode.trim()
         if (trimmed.isEmpty()) {
-            return@synchronized ActivationResult.Invalid("请输入激活码")
+            return@synchronized ActivationResult.Invalid(I18n.t(R.string.license_err_empty, "请输入激活码"))
         }
         val verified = LicenseVerifier.verify(trimmed)
-            ?: return@synchronized ActivationResult.Invalid("激活码无效或格式不正确，请检查后重试")
+            ?: return@synchronized ActivationResult.Invalid(I18n.t(R.string.license_err_invalid, "激活码无效或格式不正确，请检查后重试"))
         val normalized = trimmed.replace(Regex("\\s+"), "").uppercase()
         writeEncrypted(KEY_LICENSE_CODE, normalized)
         refresh()

@@ -2,6 +2,8 @@ package com.fanzhh.screenport.net
 
 import android.util.Base64
 import android.util.Log
+import com.fanzhh.screenport.I18n
+import com.fanzhh.screenport.R
 import com.fanzhh.screenport.data.HostProfile
 import com.fanzhh.screenport.data.ProfileStore
 import com.fanzhh.screenport.data.SshAuth
@@ -183,10 +185,10 @@ class SshTransport(
 
     private fun connectAndAuthenticate(onCreated: ((SSHClient) -> Unit)? = null): SSHClient {
         val host = profile.effectiveSshHost.ifBlank {
-            throw SshConnectionException("请填写 SSH 主机")
+            throw SshConnectionException(I18n.t(R.string.err_ssh_missing_host, "Please enter the SSH host."))
         }
         val user = profile.sshUser.ifBlank {
-            throw SshConnectionException("请填写 SSH 用户名")
+            throw SshConnectionException(I18n.t(R.string.err_ssh_missing_user, "Please enter the SSH username."))
         }
         val port = profile.sshPort
         val client = createSshClient()
@@ -205,14 +207,14 @@ class SshTransport(
             runCatching { client.socket?.close() }
             runCatching { client.disconnect() }
             val message = when (failure) {
-                is UnknownHostException -> "找不到 SSH 主机 ${profile.sshEndpoint}，请检查地址。"
-                is SocketTimeoutException -> "SSH 连接超时，请确认 ${profile.sshEndpoint} 可达，且 Mac 已开启远程登录。"
+                is UnknownHostException -> I18n.t(R.string.err_ssh_unknown_host, "Cannot find SSH host %1\$s. Check the address.", profile.sshEndpoint)
+                is SocketTimeoutException -> I18n.t(R.string.err_ssh_timeout, "SSH connection timed out. Ensure %1\$s is reachable and macOS Remote Login is enabled.", profile.sshEndpoint)
                 is TransportException -> when (failure.disconnectReason) {
                     DisconnectReason.HOST_KEY_NOT_VERIFIABLE ->
-                        "SSH 主机密钥验证失败。请核对主机地址和密钥；确认 Mac 已更换密钥后，可删除这台电脑的配置再重新添加。"
-                    else -> "SSH 协商失败，请检查 ${profile.sshEndpoint} 的远程登录服务。"
+                        I18n.t(R.string.err_ssh_hostkey, "SSH host key verification failed.")
+                    else -> I18n.t(R.string.err_ssh_connect_failed, "Cannot connect to SSH %1\$s.", profile.sshEndpoint)
                 }
-                else -> "无法连接 SSH ${profile.sshEndpoint}，请检查网络、端口和 Mac 的远程登录。"
+                else -> I18n.t(R.string.err_ssh_connect_failed, "Cannot connect to SSH %1\$s.", profile.sshEndpoint)
             }
             throw SshConnectionException(message, failure)
         }
@@ -220,8 +222,7 @@ class SshTransport(
             authenticate(client, user)
         } catch (failure: UserAuthException) {
             closeClientQuietly(client)
-            val credential = if (profile.sshAuth == SshAuth.PASSWORD) "密码" else "私钥及口令"
-            throw SshConnectionException("SSH 认证被拒绝。请检查用户名、$credential 和 Mac 的远程登录用户权限。", failure)
+            throw SshConnectionException(I18n.t(R.string.err_ssh_auth_rejected, "SSH authentication failed."), failure)
         } catch (failure: TransportException) {
             closeClientQuietly(client)
             throw SshConnectionException("SSH 在认证阶段断开。请确认 Mac 在线且远程登录可用。", failure)
@@ -257,11 +258,11 @@ class SshTransport(
     private fun authenticate(client: SSHClient, user: String) {
         when (profile.sshAuth) {
             SshAuth.PASSWORD -> {
-                if (profile.sshPassword.isEmpty()) throw SshConnectionException("请填写 SSH 密码")
+                if (profile.sshPassword.isEmpty()) throw SshConnectionException(I18n.t(R.string.err_ssh_missing_password, "Please enter the SSH password."))
                 client.authPassword(user, profile.sshPassword)
             }
             SshAuth.PRIVATE_KEY -> {
-                if (profile.sshKey.isBlank()) throw SshConnectionException("请粘贴或导入 SSH 私钥")
+                if (profile.sshKey.isBlank()) throw SshConnectionException(I18n.t(R.string.err_ssh_missing_key, "Please paste or import an SSH private key."))
                 val keyFile = File.createTempFile("screenport_key_", ".pem", cacheDir)
                 try {
                     keyFile.writeText(profile.sshKey)
