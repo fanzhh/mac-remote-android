@@ -4,14 +4,14 @@
 
 # GlassPort
 
-**100% Free & Open Source (MIT)** Android client for macOS built-in Screen Sharing — zero Mac server install, default phone-fitted **Apple Virtual Display + Retina HiDPI 2x**, precision touchpad & mouse L/R icons, silent two-way clipboard, low-latency LAN/Tailscale direct mode, and **5-language UI (English, 中文, 日本語, 한국어, العربية RTL)**.
+**100% Free & Open Source (GPLv3)** Android client for macOS built-in Screen Sharing — zero Mac server install, default phone-fitted **Apple Virtual Display + Retina HiDPI 2x**, precision touchpad & mouse L/R icons, silent two-way clipboard, low-latency LAN/Tailscale direct mode, and **5-language UI (English, 中文, 日本語, 한국어, العربية RTL)**.
 
-GlassPort 是一个完全免费、MIT 开源的 Android 控 Mac 客户端：直连 macOS 系统自带「屏幕共享」，Mac 端零安装，默认启用手机比例独立虚拟显示器与 Retina HiDPI 2x、触控板与底部鼠标左右键、无感双向剪贴板、免 SSH 直连（Tailscale/局域网）与 SSH 隧道、外接键盘、画中画及 5 国语言界面。
+GlassPort 是一个完全免费、GPLv3 开源的 Android 控 Mac 客户端：直连 macOS 系统自带「屏幕共享」，Mac 端零安装，默认启用手机比例独立虚拟显示器与 Retina HiDPI 2x、触控板与底部鼠标左右键、无感双向剪贴板、免 SSH 直连（Tailscale/局域网）与 SSH 隧道、外接键盘、画中画及 5 国语言界面。
 
 - Website / Download: https://glassport.devlabsapp.com/
 - Package ID: `com.fanzhh.glassport`
 - Version: `0.1.0` (`versionCode = 1`, see [CHANGELOG.md](CHANGELOG.md))
-- License: **MIT License** (100% free & open source, no ads, no tracking)
+- License: **GNU GPLv3** (100% free & open source, no ads, no tracking)
 - Author: `fanzhh@gmail.com`
 - Min Android: Android 8.0 (API 26), Target API 35
 - Stack: Kotlin + Jetpack Compose (Material 3) + custom RFB client + sshj

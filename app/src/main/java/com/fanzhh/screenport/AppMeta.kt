@@ -26,7 +26,7 @@ object AppMeta {
                 date = "2026-12-09",
                 highlights = listOf(
                     I18n.t(R.string.cl_1, "Rebranded to GlassPort (com.fanzhh.glassport)"),
-                    I18n.t(R.string.cl_2, "100% free & open source (MIT) with optional Buy Me a Coffee support"),
+                    I18n.t(R.string.cl_2, "100% free & open source (GPLv3) with optional Buy Me a Coffee support"),
                     I18n.t(R.string.cl_3, "Phone-fitted Mac Virtual Display + Retina HiDPI 2x enabled by default"),
                     I18n.t(R.string.cl_4, "Touchpad mode with haptic drag, mouse icons & auto-keyboard"),
                     I18n.t(R.string.cl_5, "Full modifier combos, keyboard dock ⌘V/right-click & 5-language UI"),
