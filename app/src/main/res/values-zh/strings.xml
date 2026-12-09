@@ -252,8 +252,8 @@
     <string name="support_card_sub">完全免费 · MIT 开源 · 喜欢的话欢迎自愿支持</string>
     <string name="support_dialog_title">支持 %1$s</string>
     <string name="support_dialog_body">%1$s 基于 MIT 协议完全免费开源——无试用限制、无广告、无数据追踪。如果它让你在安卓手机上遥控 Mac 更顺手，欢迎自愿请作者喝杯咖啡！</string>
-    <string name="support_paypal_label">PayPal 账号</string>
-    <string name="support_btn_paypal">通过 PayPal 请喝咖啡</string>
+    <string name="support_paypal_label">Ko-fi（请作者喝杯咖啡）</string>
+    <string name="support_btn_paypal">通过 Ko-fi 请喝咖啡 ☕</string>
     <string name="support_btn_copy_paypal">复制 PayPal</string>
     <string name="support_btn_more">官网赞助页</string>
     <string name="support_paypal_copied">已复制 PayPal 账号：%1$s</string>

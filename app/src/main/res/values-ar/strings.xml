@@ -252,8 +252,8 @@
     <string name="support_card_sub">مجاني ومفتوح المصدر (MIT) · اضغط للدعم الاختياري</string>
     <string name="support_dialog_title">دعم %1$s</string>
     <string name="support_dialog_body">%1$s مجاني بالكامل ومفتوح المصدر بموجب رخصة MIT — بلا قيود تجريبية ولا إعلانات ولا تتبع. إذا كان يساعدك على التحكم في Mac من أندرويد، يمكنك دعمي بفنجان قهوة!</string>
-    <string name="support_paypal_label">حساب PayPal</string>
-    <string name="support_btn_paypal">ادعمني عبر PayPal</string>
+    <string name="support_paypal_label">Ko-fi (فنجان قهوة)</string>
+    <string name="support_btn_paypal">ادعمني بفنجان قهوة عبر Ko-fi ☕</string>
     <string name="support_btn_copy_paypal">نسخ PayPal</string>
     <string name="support_btn_more">صفحة الدعم</string>
     <string name="support_paypal_copied">تم نسخ حساب PayPal: %1$s</string>

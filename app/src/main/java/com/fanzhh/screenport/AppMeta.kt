@@ -13,9 +13,9 @@ object AppMeta {
     const val SUPPORT_URL = "https://glassport.devlabsapp.com/#support"
     const val GITHUB_URL = "https://github.com/fanzhh/mac-remote-android"
     const val AUTHOR_EMAIL = "fanzhh@gmail.com"
+    const val KOFI_URL = "https://ko-fi.com/taikouli"
+    const val KOFI_DISPLAY = "ko-fi.com/taikouli"
     const val PAYPAL_EMAIL = "fanzhh@gmail.com"
-    const val PAYPAL_DONATE_URL =
-        "https://www.paypal.com/cgi-bin/webscr?cmd=_xclick&business=fanzhh%40gmail.com&item_name=Buy+the+GlassPort+author+a+coffee&currency_code=USD&no_shipping=1"
 
     val CHANGELOG: List<ChangelogRelease>
         get() = listOf(

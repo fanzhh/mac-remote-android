@@ -1059,13 +1059,13 @@ private fun SupportDialog(
                         color = Accent,
                     )
                     Text(
-                        AppMeta.PAYPAL_EMAIL,
+                        AppMeta.KOFI_DISPLAY,
                         style = MaterialTheme.typography.bodySmall,
                         color = TextPrimary,
                     )
                 }
                 Button(
-                    onClick = { openExternalUrl(AppMeta.PAYPAL_DONATE_URL) },
+                    onClick = { openExternalUrl(AppMeta.KOFI_URL) },
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(12.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = OnAccent),

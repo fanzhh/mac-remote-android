@@ -252,8 +252,8 @@
     <string name="support_card_sub">完全無料・MIT オープンソース · 任意で開発を支援</string>
     <string name="support_dialog_title">%1$s を支援する</string>
     <string name="support_dialog_body">%1$s は MIT ライセンスの完全無料オープンソースアプリです。試用制限・広告・トラッキングは一切ありません。お役に立ったら、ぜひコーヒー1杯分ご支援ください。</string>
-    <string name="support_paypal_label">PayPal アカウント</string>
-    <string name="support_btn_paypal">PayPal でコーヒーをおごる</string>
+    <string name="support_paypal_label">Ko-fi（コーヒー支援）</string>
+    <string name="support_btn_paypal">Ko-fi でコーヒーをおごる ☕</string>
     <string name="support_btn_copy_paypal">PayPal をコピー</string>
     <string name="support_btn_more">支援ページ</string>
     <string name="support_paypal_copied">PayPal アカウントをコピーしました：%1$s</string>

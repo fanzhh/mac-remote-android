@@ -719,13 +719,12 @@
           <a class="btn btn-primary" id="downloadBtn" href="#" data-i18n="downloadBtn">
             免费下载 GlassPort v0.1.0（5.4 MB）
           </a>
-          <a class="btn btn-secondary" id="paypalBtn" href="#" target="_blank" rel="noopener" data-i18n="paypalBtn" style="border-color: rgba(36, 87, 207, 0.35); background: var(--accent-soft); color: var(--accent);">
-            ☕ 通过 PayPal 请作者喝杯咖啡
+          <a class="btn btn-secondary" id="kofiBtn" href="https://ko-fi.com/taikouli" target="_blank" rel="noopener" data-i18n="kofiBtn" style="border-color: rgba(36, 87, 207, 0.35); background: var(--accent-soft); color: var(--accent);">
+            ☕ 通过 Ko-fi 请作者喝杯咖啡
           </a>
           <button class="btn btn-secondary" id="copyPaypalBtn" type="button" data-i18n="copyPaypalBtn">
             复制 PayPal 账号：fanzhh@gmail.com
           </button>
-          <a class="btn btn-secondary" id="kofiBtn" href="#" target="_blank" rel="noopener" data-i18n="kofiBtn" style="display:none;"></a>
           <a class="btn btn-secondary" id="afdianBtn" href="#" target="_blank" rel="noopener" data-i18n="afdianBtn" style="display:none;"></a>
           <a class="btn btn-secondary" id="mianbaoduoBtn" href="#" target="_blank" rel="noopener" data-i18n="mianbaoduoBtn" style="display:none;"></a>
           <a class="btn btn-secondary" id="githubBtn" href="https://github.com/fanzhh/mac-remote-android" target="_blank" rel="noopener" data-i18n="githubBtn">
@@ -879,9 +878,9 @@
         if (el) el.setAttribute("href", githubUrl);
       });
 
-      const paypalBtn = document.getElementById("paypalBtn");
-      if (paypalBtn && cfg.paypalUrl) {
-        paypalBtn.setAttribute("href", cfg.paypalUrl);
+      const kofiBtn = document.getElementById("kofiBtn");
+      if (kofiBtn && cfg.kofiUrl) {
+        kofiBtn.setAttribute("href", cfg.kofiUrl);
       }
 
       const copyPaypalBtn = document.getElementById("copyPaypalBtn");
@@ -897,7 +896,6 @@
       }
 
       [
-        ["kofiBtn", cfg.kofiUrl],
         ["afdianBtn", cfg.afdianUrl],
         ["mianbaoduoBtn", cfg.mianbaoduoUrl],
       ].forEach(([id, url]) => {

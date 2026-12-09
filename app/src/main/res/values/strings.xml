@@ -252,8 +252,8 @@
     <string name="support_card_sub">100% free &amp; open source (MIT) · Tap to support</string>
     <string name="support_dialog_title">Support %1$s</string>
     <string name="support_dialog_body">%1$s is 100%% free and open source under the MIT License—no trial limits, no ads, no tracking. If it helps you work on your Mac from Android, feel free to buy me a coffee!</string>
-    <string name="support_paypal_label">PayPal</string>
-    <string name="support_btn_paypal">Buy Me a Coffee via PayPal</string>
+    <string name="support_paypal_label">Ko-fi (Buy Me a Coffee)</string>
+    <string name="support_btn_paypal">Buy Me a Coffee on Ko-fi ☕</string>
     <string name="support_btn_copy_paypal">Copy PayPal</string>
     <string name="support_btn_more">Support Page</string>
     <string name="support_paypal_copied">Copied PayPal account: %1$s</string>
