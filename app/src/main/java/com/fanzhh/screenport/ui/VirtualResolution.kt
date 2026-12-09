@@ -3,27 +3,57 @@ package com.fanzhh.screenport.ui
 import androidx.compose.ui.unit.IntSize
 import kotlin.math.roundToInt
 
-internal data class VirtualResolution(val label: String, val size: IntSize)
+internal data class VirtualResolution(
+    val label: String,
+    val size: IntSize,
+    val hiDpi: Boolean = false,
+) {
+    val logicalSize: IntSize
+        get() = if (hiDpi) IntSize(size.width / 2, size.height / 2) else size
+}
 
-internal fun virtualResolutions(window: IntSize): List<VirtualResolution> {
+internal fun virtualResolutions(window: IntSize, hiDpi: Boolean = false): List<VirtualResolution> {
     if (window.width <= 0 || window.height <= 0) return emptyList()
-    val minimum = maxOf(800.0 / window.width, 600.0 / window.height)
-    val maximum = minOf(3840.0 / window.width, 3840.0 / window.height)
-    if (minimum > maximum) return emptyList()
+    // macOS virtual displays require at least 800x600 logical points at both 1x and 2x;
+    // at 2x Retina HiDPI that corresponds to 1600x1200 backing pixels (capped at 3840x3840).
+    val minW = if (hiDpi) 1600.0 else 800.0
+    val minH = if (hiDpi) 1200.0 else 600.0
+    val maxDim = 3840.0
+    val minimum = maxOf(minW / window.width, minH / window.height)
+    val maximum = minOf(maxDim / window.width, maxDim / window.height)
+
+    fun align(value: Int): Int = if (hiDpi) (value and 1.inv()).coerceAtLeast(2) else value
+
+    if (minimum > maximum) {
+        if (!hiDpi) return emptyList()
+        // Ultra-tall portrait phones (aspect ratio > 2.4:1) exceed 3840px height at 1600px width;
+        // clamp to the closest 2x HiDPI mode within macOS's 3840px backing ceiling.
+        val portrait = window.height >= window.width
+        val clamped = if (portrait) {
+            IntSize(1600, 3840)
+        } else {
+            IntSize(3840, 1200)
+        }
+        return listOf(VirtualResolution("100%", clamped, hiDpi = true))
+    }
 
     fun size(scale: Double) = IntSize(
-        (window.width * scale).roundToInt(),
-        (window.height * scale).roundToInt(),
+        align((window.width * scale).roundToInt()).coerceIn(minW.toInt(), maxDim.toInt()),
+        align((window.height * scale).roundToInt()).coerceIn(minH.toInt(), maxDim.toInt()),
     )
 
-    val baselineScale = 1.0.coerceIn(minimum, maximum)
+    val baselineScale = (if (hiDpi) maxOf(1.0, minimum) else 1.0).coerceIn(minimum, maximum)
     val baseline = size(baselineScale)
     return listOf("100%" to 1.0, "75%" to 0.75, "50%" to 0.5, "33.3%" to 1.0 / 3)
         .map { (label, fraction) ->
             val target = size((baselineScale * fraction).coerceAtLeast(minimum))
-            VirtualResolution(label, IntSize(
-                maxOf(target.width, (baseline.width + 2) / 3),
-                maxOf(target.height, (baseline.height + 2) / 3),
-            ))
+            VirtualResolution(
+                label = label,
+                size = IntSize(
+                    align(maxOf(target.width, (baseline.width + 2) / 3)).coerceIn(minW.toInt(), maxDim.toInt()),
+                    align(maxOf(target.height, (baseline.height + 2) / 3)).coerceIn(minH.toInt(), maxDim.toInt()),
+                ),
+                hiDpi = hiDpi,
+            )
         }
 }

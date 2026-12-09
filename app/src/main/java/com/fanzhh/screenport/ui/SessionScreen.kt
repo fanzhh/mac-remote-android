@@ -21,6 +21,7 @@ import androidx.compose.foundation.gestures.calculateCentroid
 import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateCentroidSize
 import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -53,7 +54,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CloudOff
-import androidx.compose.material.icons.rounded.ContentPaste
+import androidx.compose.material.icons.rounded.Computer
 import androidx.compose.material.icons.rounded.FitScreen
 import androidx.compose.material.icons.rounded.Keyboard
 import androidx.compose.material.icons.rounded.KeyboardHide
@@ -108,21 +109,30 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
@@ -139,6 +149,7 @@ import androidx.core.view.WindowInsetsControllerCompat
 import com.fanzhh.screenport.protocol.AuthMode
 import com.fanzhh.screenport.data.SessionMode
 import com.fanzhh.screenport.protocol.KeyModifiers
+import com.fanzhh.screenport.protocol.RemoteCursorKind
 import androidx.compose.runtime.withFrameNanos
 import com.fanzhh.screenport.protocol.X11Keys
 import kotlin.math.abs
@@ -150,7 +161,7 @@ private class ViewTransform {
     private var zoom by mutableFloatStateOf(1f)
     private var pan by mutableStateOf(Offset.Zero)
 
-    val isZoomed: Boolean get() = zoom > 1f
+    val isZoomed: Boolean get() = zoom > 1.02f
 
     fun viewport(bounds: IntSize, desktop: IntSize, fitBounds: IntSize = bounds, shift: Offset = Offset.Zero) =
         RemoteViewport(bounds, desktop, zoom, pan, fitBounds, shift)
@@ -168,6 +179,31 @@ private class ViewTransform {
     fun reset() {
         zoom = 1f
         pan = Offset.Zero
+    }
+
+    fun zoomTo(
+        bounds: IntSize,
+        desktop: IntSize,
+        targetZoom: Float,
+        focusRemote: Offset? = null,
+        fitBounds: IntSize = bounds,
+        shift: Offset = Offset.Zero,
+    ) {
+        val nextZoom = targetZoom.coerceIn(1f, 6f)
+        if (nextZoom <= 1.01f || bounds.width <= 0 || bounds.height <= 0 || desktop.width <= 0 || desktop.height <= 0) {
+            reset()
+            return
+        }
+        val unpanned = RemoteViewport(bounds, desktop, nextZoom, Offset.Zero, fitBounds, shift)
+        val desiredPan = if (focusRemote != null && unpanned.scale > 0f) {
+            val center = Offset(bounds.width / 2f, bounds.height / 2f)
+            val focusOnScreen = unpanned.origin + focusRemote * unpanned.scale
+            center - focusOnScreen
+        } else {
+            pan
+        }
+        pan = RemoteViewport(bounds, desktop, nextZoom, desiredPan, fitBounds, shift).pan
+        zoom = nextZoom
     }
 
     fun change(
@@ -245,6 +281,81 @@ internal class RemoteViewport(
 
 private enum class MultiTouch { UNDECIDED, TRANSFORM, SCROLL }
 
+internal const val IME_SENTINEL = "\u200B"
+
+/**
+ * Pure ASCII commits (English, digits, punctuation, terminal commands) leave immediately
+ * with zero debounce; non-ASCII commits (Chinese/emoji) coalesce briefly so a multi-character
+ * IME burst ships as a single clipboard paste.
+ */
+internal fun immediateSendDelayMillis(text: String): Long {
+    if (text.isEmpty()) return 0L
+    val asciiOnly = text.all { it in ' '..'~' || it == '\n' || it == '\t' || it == '\r' }
+    return if (asciiOnly) 0L else 45L
+}
+
+internal fun imeSentinelValue(): TextFieldValue = TextFieldValue(IME_SENTINEL, TextRange(1))
+
+internal fun stripImeSentinel(text: String): String = text.removePrefix(IME_SENTINEL)
+
+internal data class ImeEditorChange(
+    val nextValue: TextFieldValue,
+    val sendBackspace: Boolean = false,
+)
+
+/**
+ * Keeps an invisible leading sentinel in immediate-send mode so pressing the
+ * system keyboard's Backspace key on an empty draft deletes the sentinel and
+ * forwards a remote Backspace keystroke to the Mac.
+ */
+internal fun processImeEditorChange(
+    previous: TextFieldValue,
+    incoming: TextFieldValue,
+    holdDraft: Boolean,
+): ImeEditorChange {
+    if (holdDraft) {
+        val cleaned = stripImeSentinel(incoming.text)
+        if (cleaned == incoming.text) return ImeEditorChange(incoming)
+        val delta = incoming.text.length - cleaned.length
+        return ImeEditorChange(
+            TextFieldValue(
+                text = cleaned,
+                selection = TextRange(
+                    (incoming.selection.start - delta).coerceAtLeast(0),
+                    (incoming.selection.end - delta).coerceAtLeast(0),
+                ),
+                composition = incoming.composition?.let {
+                    TextRange((it.start - delta).coerceAtLeast(0), (it.end - delta).coerceAtLeast(0))
+                },
+            ),
+        )
+    }
+
+    val hadSentinel = previous.text.startsWith(IME_SENTINEL)
+    if (hadSentinel && incoming.text.isEmpty() && incoming.composition == null) {
+        return ImeEditorChange(nextValue = imeSentinelValue(), sendBackspace = true)
+    }
+    if (incoming.text.startsWith(IME_SENTINEL)) {
+        return ImeEditorChange(incoming)
+    }
+    val prefixed = IME_SENTINEL + incoming.text
+    return ImeEditorChange(
+        TextFieldValue(
+            text = prefixed,
+            selection = TextRange(
+                (incoming.selection.start + 1).coerceIn(1, prefixed.length),
+                (incoming.selection.end + 1).coerceIn(1, prefixed.length),
+            ),
+            composition = incoming.composition?.let {
+                TextRange(
+                    (it.start + 1).coerceIn(1, prefixed.length),
+                    (it.end + 1).coerceIn(1, prefixed.length),
+                )
+            },
+        ),
+    )
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SessionScreen(
@@ -255,12 +366,14 @@ fun SessionScreen(
     val context = LocalContext.current
     val activity = remember(context) { context.findActivity() }
     val transform = remember { ViewTransform() }
-    var mode by rememberSaveable { mutableStateOf(SessionMode.DIRECT) }
+    val mode = session.sessionMode
     var keyboardVisible by remember { mutableStateOf(false) }
     var dockCollapsed by remember { mutableStateOf(false) }
     var shortcutsVisible by remember { mutableStateOf(false) }
-    var editor by rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue()) }
     var holdDraft by rememberSaveable { mutableStateOf(false) }
+    var editor by rememberSaveable(stateSaver = TextFieldValue.Saver) {
+        mutableStateOf(if (holdDraft) TextFieldValue() else imeSentinelValue())
+    }
     var writingText by remember { mutableStateOf(false) }
     var textFeedback by rememberSaveable { mutableStateOf<String?>(null) }
     val keyboard = LocalSoftwareKeyboardController.current
@@ -274,17 +387,18 @@ fun SessionScreen(
     var imeAnchor by remember { mutableStateOf<Offset?>(null) }
     val inPip = SessionWindowState.inPip
     var resolutionDialogVisible by remember { mutableStateOf(false) }
-    var manualResolution by rememberSaveable { mutableStateOf<String?>(null) }
-    var lastResolutionTarget by remember { mutableStateOf<IntSize?>(null) }
+    val manualResolution = session.manualResolution
+    var lastResolutionTarget by remember { mutableStateOf<Pair<IntSize, Boolean>?>(null) }
+    var appliedDefaultZoom by remember { mutableStateOf(false) }
     var viewportSize by remember { mutableStateOf(IntSize.Zero) }
     var canvasSize by remember { mutableStateOf(IntSize.Zero) }
     val density = LocalDensity.current
     val imeBottom = WindowInsets.ime.getBottom(density)
     val imeVisible = imeBottom > 0
-    val resolutions = remember(viewportSize, session.usesVirtualDisplay) {
-        if (session.usesVirtualDisplay) virtualResolutions(viewportSize) else emptyList()
+    val resolutions = remember(viewportSize, session.usesVirtualDisplay, session.virtualHiDpi) {
+        if (session.usesVirtualDisplay) virtualResolutions(viewportSize, session.virtualHiDpi) else emptyList()
     }
-    val distinctResolutions = remember(resolutions) { resolutions.distinctBy { it.size } }
+    val distinctResolutions = remember(resolutions) { resolutions.distinctBy { it.size to it.hiDpi } }
     val manualSize = resolutions.firstOrNull { it.label == manualResolution }?.size
     val automaticIndex = session.automaticResolutionIndex.let {
         if (it < 0) distinctResolutions.lastIndex else it.coerceAtMost(distinctResolutions.lastIndex)
@@ -300,20 +414,40 @@ fun SessionScreen(
     LaunchedEffect(session, distinctResolutions, manualResolution, inPip) {
         session.configureAutomaticResolution(if (manualResolution == null && !inPip) distinctResolutions.size else 0)
     }
-    LaunchedEffect(session.phase, inPip, targetResolution) {
+    LaunchedEffect(session.phase, inPip, targetResolution, session.virtualHiDpi) {
         if (session.phase != SessionPhase.CONNECTED) {
             lastResolutionTarget = null
             return@LaunchedEffect
         }
-        if (inPip || targetResolution == null || targetResolution == lastResolutionTarget) return@LaunchedEffect
+        val key = targetResolution?.let { it to session.virtualHiDpi }
+        if (inPip || key == null || key == lastResolutionTarget) return@LaunchedEffect
         delay(350)
         try {
-            session.resizeVirtualDisplay(targetResolution)
-            lastResolutionTarget = targetResolution
+            session.resizeVirtualDisplay(key.first, key.second)
+            lastResolutionTarget = key
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: Exception) {
             Toast.makeText(context, failure.message ?: "无法调整虚拟显示器分辨率", Toast.LENGTH_LONG).show()
+        }
+    }
+    LaunchedEffect(session.phase, session.remoteWidth, session.remoteHeight, canvasSize) {
+        if (session.phase != SessionPhase.CONNECTED) {
+            appliedDefaultZoom = false
+            return@LaunchedEffect
+        }
+        if (!appliedDefaultZoom && session.remoteWidth > 0 && session.remoteHeight > 0 &&
+            canvasSize.width > 0 && canvasSize.height > 0
+        ) {
+            appliedDefaultZoom = true
+            if (session.preferredZoom > 1.05f) {
+                transform.zoomTo(
+                    bounds = canvasSize,
+                    desktop = IntSize(session.remoteWidth, session.remoteHeight),
+                    targetZoom = session.preferredZoom,
+                    focusRemote = Offset(session.cursorX, session.cursorY),
+                )
+            }
         }
     }
 
@@ -358,8 +492,24 @@ fun SessionScreen(
         onDispose { session.close() }
     }
 
+    LaunchedEffect(SessionWindowState.windowFocusCount, session.phase, session.clipboardSync, session.viewOnly) {
+        if (session.phase == SessionPhase.CONNECTED && session.clipboardSync) {
+            session.onWindowFocusGained()
+        }
+    }
+
     LaunchedEffect(session.phase) {
         if (session.phase == SessionPhase.CLOSED) onExit()
+    }
+
+    LaunchedEffect(session.usesVirtualDisplay) {
+        transform.reset()
+    }
+
+    LaunchedEffect(session.displayNotice) {
+        val notice = session.displayNotice ?: return@LaunchedEffect
+        Toast.makeText(context, notice, Toast.LENGTH_LONG).show()
+        session.clearDisplayNotice()
     }
 
     LaunchedEffect(session.phase, keyboardVisible, inPip, railPopup, railExpanded, shortcutsVisible) {
@@ -386,21 +536,51 @@ fun SessionScreen(
         keyboardVisible = false
     }
 
+    fun maybeAutoOpenKeyboard() {
+        if (!inPip && !keyboardVisible && !session.viewOnly &&
+            session.phase == SessionPhase.CONNECTED &&
+            session.autoKeyboardOnText &&
+            session.remoteCursor?.kind == RemoteCursorKind.IBEAM
+        ) {
+            shortcutsVisible = false
+            railPopup = null
+            railExpanded = false
+            dockCollapsed = false
+            keyboardVisible = true
+        }
+    }
+
+    val visibleDraft = stripImeSentinel(editor.text)
+
     fun sendEditorText() {
-        if (writingText || editor.text.isEmpty() || editor.composition != null) return
+        val currentText = stripImeSentinel(editor.text)
+        if (writingText || currentText.isEmpty() || editor.composition != null) return
         // Keep the submitted prefix separate from new edits while it is being written.
-        var end = editor.text.length.coerceAtMost(4000)
-        if (end < editor.text.length && Character.isHighSurrogate(editor.text[end - 1])) end--
-        val submitted = editor.text.substring(0, end)
-        val remainder = editor.text.substring(end)
+        var end = currentText.length.coerceAtMost(4000)
+        if (end < currentText.length && Character.isHighSurrogate(currentText[end - 1])) end--
+        val submittedRaw = currentText.substring(0, end)
+        val submitted = if (sticky.shift && !sticky.ctrl && !sticky.alt && !sticky.meta &&
+            submittedRaw.length == 1 && submittedRaw[0] in 'a'..'z'
+        ) {
+            sticky = KeyModifiers()
+            submittedRaw.uppercase()
+        } else {
+            submittedRaw
+        }
+        val remainder = currentText.substring(end)
         val wasHeld = holdDraft
-        editor = TextFieldValue(remainder, TextRange(remainder.length))
+        editor = if (wasHeld) {
+            TextFieldValue(remainder, TextRange(remainder.length))
+        } else {
+            val next = IME_SENTINEL + remainder
+            TextFieldValue(next, TextRange(next.length))
+        }
         writingText = true
         textFeedback = null
         session.sendText(submitted, typeOnly = false) { error ->
             writingText = false
             if (error != null) {
-                val restored = submitted + editor.text
+                val restored = submitted + stripImeSentinel(editor.text)
                 editor = TextFieldValue(restored, TextRange(restored.length))
                 holdDraft = true
                 textFeedback = error
@@ -410,19 +590,21 @@ fun SessionScreen(
         }
     }
 
-    val hasCommittedText = editor.text.isNotEmpty() && editor.composition == null
-    LaunchedEffect(hasCommittedText, writingText, session.phase, session.viewOnly, holdDraft) {
+    val hasCommittedText = visibleDraft.isNotEmpty() && editor.composition == null
+    LaunchedEffect(hasCommittedText, visibleDraft, writingText, session.phase, session.reconnecting, session.viewOnly, holdDraft) {
         if (!hasCommittedText || writingText || session.phase != SessionPhase.CONNECTED ||
-            session.viewOnly || holdDraft
+            session.reconnecting || session.viewOnly || holdDraft
         ) return@LaunchedEffect
-        // Collect nearby commits into a single write, including one paste for a burst of Chinese text.
-        delay(160)
-        if (session.phase == SessionPhase.CONNECTED && !session.viewOnly && !holdDraft) sendEditorText()
+        val waitMs = immediateSendDelayMillis(visibleDraft)
+        if (waitMs > 0L) delay(waitMs)
+        if (session.phase == SessionPhase.CONNECTED && !session.reconnecting && !session.viewOnly && !holdDraft) {
+            sendEditorText()
+        }
     }
 
     LaunchedEffect(session.phase, session.viewOnly, inPip) {
-        if (session.phase == SessionPhase.ERROR && editor.text.isNotEmpty()) {
-            editor = editor.copy(composition = null)
+        if (session.phase == SessionPhase.ERROR && visibleDraft.isNotEmpty()) {
+            editor = TextFieldValue(visibleDraft, TextRange(visibleDraft.length))
             holdDraft = true
             textFeedback = "连接已断开，草稿已保留。"
         }
@@ -475,6 +657,7 @@ fun SessionScreen(
                     railExpanded = false
                     if (!imeVisible) focusRequester.requestFocus()
                 },
+                onLeftTap = { maybeAutoOpenKeyboard() },
                 imeAnchor = if (keyboardVisible && imeVisible) imeAnchor else null,
                 imeObscuredBottom = imeObscuredBottom,
                 canvasBounds = canvasSize,
@@ -499,6 +682,47 @@ fun SessionScreen(
                 )
             }
 
+            if (!inPip && session.reconnecting && session.phase == SessionPhase.CONNECTED) {
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .statusBarsPadding()
+                        .padding(top = 8.dp, start = 12.dp, end = 12.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(Panel.copy(alpha = 0.94f))
+                        .border(1.dp, PanelBorder, RoundedCornerShape(14.dp))
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(14.dp),
+                        strokeWidth = 2.dp,
+                        color = Accent,
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        session.stage,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = TextPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    TextButton(onClick = { session.retry() }) {
+                        Text("重试", style = MaterialTheme.typography.labelMedium, color = Accent)
+                    }
+                    TextButton(
+                        onClick = {
+                            session.disconnect()
+                            onExit()
+                        },
+                    ) {
+                        Text("断开", style = MaterialTheme.typography.labelMedium, color = Danger)
+                    }
+                }
+            }
+
             if (!inPip && keyboardVisible && !session.viewOnly && session.phase == SessionPhase.CONNECTED) {
                 val inputFocus = remember { FocusRequester() }
                 LaunchedEffect(Unit) {
@@ -510,13 +734,54 @@ fun SessionScreen(
                 BasicTextField(
                     value = editor,
                     onValueChange = { value ->
-                        editor = value
+                        val activeMod = sticky
+                        if (!holdDraft && (activeMod.ctrl || activeMod.alt || activeMod.meta)) {
+                            val rawVisible = stripImeSentinel(value.text)
+                            if (rawVisible.length == 1) {
+                                val keysym = resolveStickyShortcutKeysym(rawVisible[0], activeMod)
+                                if (keysym != null) {
+                                    session.tapKey(keysym, activeMod)
+                                    sticky = KeyModifiers()
+                                    editor = imeSentinelValue()
+                                    textFeedback = null
+                                    return@BasicTextField
+                                }
+                            }
+                        }
+                        val processed = processImeEditorChange(editor, value, holdDraft)
+                        editor = processed.nextValue
+                        if (processed.sendBackspace) {
+                            session.tapKey(X11Keys.BACKSPACE, sticky)
+                            if (sticky.any) sticky = KeyModifiers()
+                        }
                         textFeedback = null
                     },
                     modifier = Modifier
                         .size(1.dp)
                         .alpha(0f)
-                        .focusRequester(inputFocus),
+                        .focusRequester(inputFocus)
+                        .onPreviewKeyEvent { keyEvent ->
+                            val native = keyEvent.nativeKeyEvent
+                            if (native.action == android.view.KeyEvent.ACTION_DOWN &&
+                                !holdDraft && visibleDraft.isEmpty() && editor.composition == null
+                            ) {
+                                when (native.keyCode) {
+                                    android.view.KeyEvent.KEYCODE_DEL -> {
+                                        session.tapKey(X11Keys.BACKSPACE, sticky)
+                                        if (sticky.any) sticky = KeyModifiers()
+                                        return@onPreviewKeyEvent true
+                                    }
+                                    android.view.KeyEvent.KEYCODE_ENTER,
+                                    android.view.KeyEvent.KEYCODE_NUMPAD_ENTER,
+                                    -> {
+                                        session.tapKey(X11Keys.RETURN, sticky)
+                                        if (sticky.any) sticky = KeyModifiers()
+                                        return@onPreviewKeyEvent true
+                                    }
+                                }
+                            }
+                            false
+                        },
                     textStyle = TextStyle(color = Color.Transparent),
                     cursorBrush = SolidColor(Color.Transparent),
                     keyboardOptions = KeyboardOptions(
@@ -524,7 +789,16 @@ fun SessionScreen(
                         imeAction = ImeAction.Send,
                     ),
                     keyboardActions = KeyboardActions(
-                        onSend = { if (!writingText && !holdDraft) sendEditorText() },
+                        onSend = {
+                            if (!writingText && !holdDraft) {
+                                if (visibleDraft.isNotEmpty()) {
+                                    sendEditorText()
+                                } else {
+                                    session.tapKey(X11Keys.RETURN, sticky)
+                                    if (sticky.any) sticky = KeyModifiers()
+                                }
+                            }
+                        },
                     ),
                 )
                 Column(
@@ -537,21 +811,19 @@ fun SessionScreen(
                 ) {
                     ImeKeyDock(
                         sticky = sticky,
-                        holdDraft = holdDraft,
                         writing = writingText,
                         feedback = textFeedback,
-                        draftLength = editor.text.length,
                         collapsed = dockCollapsed,
                         onToggleCtrl = { sticky = sticky.copy(ctrl = !sticky.ctrl) },
                         onToggleAlt = { sticky = sticky.copy(alt = !sticky.alt) },
                         onToggleMeta = { sticky = sticky.copy(meta = !sticky.meta) },
                         onToggleShift = { sticky = sticky.copy(shift = !sticky.shift) },
-                        onKey = { session.tapKey(it, sticky) },
-                        onToggleHold = {
-                            holdDraft = !holdDraft
-                            if (!holdDraft) textFeedback = null
+                        onKey = {
+                            session.tapKey(it, sticky)
+                            if (sticky.any) sticky = KeyModifiers()
                         },
-                        onSend = { sendEditorText() },
+                        onPaste = { session.pasteSmart() },
+                        onRightClick = { session.click(4) },
                         onShortcuts = { shortcutsVisible = true },
                         onCollapse = { dockCollapsed = true },
                         onExpand = { dockCollapsed = false },
@@ -560,205 +832,154 @@ fun SessionScreen(
                 }
             }
 
+            if (!inPip && session.phase == SessionPhase.CONNECTED && !session.viewOnly && !keyboardVisible) {
+                BottomMouseButtons(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .navigationBarsPadding()
+                        .padding(bottom = 8.dp),
+                    onPress = { button -> session.pressMouseButton(button) },
+                    onRelease = { button, wasQuickTap ->
+                        session.releaseMouseButton(button)
+                        if (button == 1 && wasQuickTap) maybeAutoOpenKeyboard()
+                    },
+                    onClick = { button ->
+                        session.click(button)
+                        if (button == 1) maybeAutoOpenKeyboard()
+                    },
+                )
+            }
+
             if (!inPip && railPopup != null) {
                 Column(
                     Modifier
                         .align(Alignment.CenterEnd)
                         .padding(end = 64.dp, top = 8.dp, bottom = 8.dp)
-                        .widthIn(max = 320.dp)
-                        .heightIn(max = 420.dp)
+                        .widthIn(max = 310.dp)
+                        .heightIn(max = 460.dp)
                         .verticalScroll(rememberScrollState())
                         .clip(RoundedCornerShape(18.dp))
-                        .background(Panel.copy(alpha = 0.88f))
-                        .border(1.dp, PanelBorder.copy(alpha = 0.6f), RoundedCornerShape(18.dp))
-                        .padding(6.dp),
+                        .background(Panel.copy(alpha = 0.90f))
+                        .border(1.dp, PanelBorder.copy(alpha = 0.65f), RoundedCornerShape(18.dp))
+                        .padding(8.dp),
                 ) {
-                    when (railPopup) {
-                        "pointer" -> {
-                            Box(
-                                Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .background(AccentSoft)
-                                    .clickable {
-                                        mode = if (mode == SessionMode.TOUCHPAD) {
-                                            SessionMode.DIRECT
-                                        } else {
-                                            SessionMode.TOUCHPAD
-                                        }
-                                    }
-                                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                            ) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(
-                                        Icons.Rounded.TouchApp,
-                                        contentDescription = null,
-                                        tint = Accent,
-                                        modifier = Modifier.size(17.dp),
-                                    )
-                                    Spacer(Modifier.width(6.dp))
-                                    Text(
-                                        if (mode == SessionMode.TOUCHPAD) "触控板模式" else "直接操作模式",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = TextPrimary,
-                                    )
-                                }
-                            }
-                            Spacer(Modifier.height(6.dp))
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                BarButton(
-                                    label = "左键",
-                                    icon = null,
-                                    modifier = Modifier.weight(1f),
-                                    onClick = {
-                                        railPopup = null
-                                        railExpanded = false
-                                        session.click(1)
+                    Text(
+                        text = session.desktopName,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = TextPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(horizontal = 10.dp),
+                    ) {
+                        Box(
+                            Modifier
+                                .size(6.dp)
+                                .clip(RoundedCornerShape(50))
+                                .background(
+                                    when (session.phase) {
+                                        SessionPhase.CONNECTED -> Success
+                                        SessionPhase.CONNECTING -> Warning
+                                        else -> Danger
                                     },
-                                )
-                                BarButton(
-                                    label = "右键",
-                                    icon = null,
-                                    modifier = Modifier.weight(1f),
-                                    onClick = {
-                                        railPopup = null
-                                        railExpanded = false
-                                        session.click(4)
-                                    },
-                                )
-                            }
-                        }
-
-                        "zoom" -> {
-                            PopupAction("适合屏幕", Icons.Rounded.FitScreen) {
-                                transform.reset()
-                            }
-                            PopupAction("放大", Icons.Rounded.ZoomIn) {
-                                transform.change(canvasSize, IntSize(session.remoteWidth, session.remoteHeight),
-                                    Offset(canvasSize.width / 2f, canvasSize.height / 2f), Offset.Zero, 1.35f, canvasSize)
-                            }
-                            PopupAction("缩小", Icons.Rounded.ZoomOut) {
-                                transform.change(canvasSize, IntSize(session.remoteWidth, session.remoteHeight),
-                                    Offset(canvasSize.width / 2f, canvasSize.height / 2f), Offset.Zero, 1f / 1.35f, canvasSize)
-                            }
-                        }
-
-                        else -> {
-                            Text(
-                                text = session.desktopName,
-                                style = MaterialTheme.typography.titleMedium,
-                                color = TextPrimary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                            )
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.padding(horizontal = 10.dp),
-                            ) {
-                                Box(
-                                    Modifier
-                                        .size(6.dp)
-                                        .clip(RoundedCornerShape(50))
-                                        .background(
-                                            when (session.phase) {
-                                                SessionPhase.CONNECTED -> Success
-                                                SessionPhase.CONNECTING -> Warning
-                                                else -> Danger
-                                            },
-                                        ),
-                                )
-                                Spacer(Modifier.width(5.dp))
-                                Text(
-                                    text = when (session.phase) {
-                                        SessionPhase.CONNECTED -> buildString {
-                                            append("${session.remoteWidth}×${session.remoteHeight}")
-                                            if (session.authMethod.isNotBlank()) {
-                                                append(" · ")
-                                                append(session.authMethod)
-                                            }
-                                        }
-
-                                        SessionPhase.CONNECTING -> session.stage
-                                        else -> "未连接"
-                                    },
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = TextSecondary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f),
-                                )
-                                if (session.profile.sshEnabled) {
-                                    Icon(
-                                        Icons.Rounded.Lock,
-                                        contentDescription = "SSH 加密",
-                                        tint = Success,
-                                        modifier = Modifier.size(11.dp),
-                                    )
+                                ),
+                        )
+                        Spacer(Modifier.width(5.dp))
+                        Text(
+                            text = when (session.phase) {
+                                SessionPhase.CONNECTED -> buildString {
+                                    append(if (session.usesVirtualDisplay) "虚拟屏" else "物理屏")
+                                    append(" · ${session.remoteWidth}×${session.remoteHeight}")
                                 }
-                            }
-                            if (session.phase == SessionPhase.CONNECTED) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                                ) {
-                                    SmallPill(
-                                        text = "${session.framesPerSecond} fps",
-                                        color = Success,
-                                        background = SuccessSoft,
-                                    )
-                                    Spacer(Modifier.width(6.dp))
-                                    SmallPill(
-                                        text = formatRate(session.bytesPerSecond),
-                                        color = TextSecondary,
-                                    )
-                                }
-                            }
-                            HorizontalDivider(color = PanelBorder)
-                            PopupToggle(
-                                label = "观察模式",
-                                icon = Icons.Rounded.VisibilityOff,
-                                active = session.viewOnly,
-                                onClick = { session.toggleViewOnly() },
+                                SessionPhase.CONNECTING -> session.stage
+                                else -> "未连接"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = TextSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (session.profile.sshEnabled) {
+                            Icon(
+                                Icons.Rounded.Lock,
+                                contentDescription = "SSH 加密",
+                                tint = Success,
+                                modifier = Modifier.size(11.dp),
                             )
-                            PopupToggle(
-                                label = "同步剪贴板",
-                                icon = Icons.Rounded.ContentPaste,
-                                active = session.clipboardSync,
-                                onClick = { session.updateClipboardSync(!session.clipboardSync) },
-                            )
-                            PopupAction("分辨率", Icons.Rounded.FitScreen) {
-                                railPopup = null
-                                railExpanded = false
-                                closeKeyboard()
-                                resolutionDialogVisible = true
-                            }
-                            PopupAction("分享日志", Icons.Rounded.Share) {
-                                railPopup = null
-                                railExpanded = false
-                                shareDiagnostics(context, session)
-                            }
-                            if (session.profile.appleVirtualDisplay) {
-                                Text(
-                                    text = "虚拟显示器 ${session.remoteWidth}×${session.remoteHeight}\n" +
-                                        "手机窗口 ${viewportSize.width}×${viewportSize.height}",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = TextTertiary,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                                )
-                            }
-                            PopupAction("刷新画面", Icons.Rounded.Refresh) {
-                                session.requestFullFrame()
-                            }
-                            if (onEnterPip != null) {
-                                PopupAction("画中画", Icons.Rounded.PictureInPictureAlt) {
-                                    onEnterPip()
-                                }
-                            }
-                            HorizontalDivider(color = PanelBorder)
-                            PopupAction("断开连接", Icons.Rounded.ArrowBack, danger = true) {
-                                requestExit()
-                            }
                         }
+                    }
+                    if (session.phase == SessionPhase.CONNECTED) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        ) {
+                            SmallPill(
+                                text = "${session.framesPerSecond} fps",
+                                color = Success,
+                                background = SuccessSoft,
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            SmallPill(
+                                text = formatRate(session.bytesPerSecond),
+                                color = TextSecondary,
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            SmallPill(
+                                text = "${session.activeColorBits}位",
+                                color = Accent,
+                                background = AccentSoft,
+                            )
+                        }
+                    }
+                    HorizontalDivider(color = PanelBorder)
+                    PopupToggle(
+                        label = "点输入区自动弹键盘",
+                        icon = Icons.Rounded.Keyboard,
+                        active = session.autoKeyboardOnText,
+                        onClick = { session.updateAutoKeyboardOnText(!session.autoKeyboardOnText) },
+                    )
+                    PopupToggle(
+                        label = "直触模式（默认触控板）",
+                        icon = Icons.Rounded.TouchApp,
+                        active = mode == SessionMode.DIRECT,
+                        onClick = {
+                            session.updateSessionMode(
+                                if (mode == SessionMode.DIRECT) SessionMode.TOUCHPAD else SessionMode.DIRECT,
+                            )
+                        },
+                    )
+                    PopupToggle(
+                        label = "观察模式（仅查看）",
+                        icon = Icons.Rounded.VisibilityOff,
+                        active = session.viewOnly,
+                        onClick = { session.toggleViewOnly() },
+                    )
+                    HorizontalDivider(color = PanelBorder)
+                    PopupAction("刷新画面", Icons.Rounded.Refresh) {
+                        railPopup = null
+                        railExpanded = false
+                        session.requestFullFrame()
+                    }
+                    if (onEnterPip != null) {
+                        PopupAction("画中画", Icons.Rounded.PictureInPictureAlt) {
+                            railPopup = null
+                            railExpanded = false
+                            onEnterPip()
+                        }
+                    }
+                    PopupAction("导出诊断日志", Icons.Rounded.Share) {
+                        railPopup = null
+                        railExpanded = false
+                        shareDiagnostics(context, session)
+                    }
+                    HorizontalDivider(color = PanelBorder)
+                    PopupAction("断开连接", Icons.Rounded.ArrowBack, danger = true) {
+                        railPopup = null
+                        railExpanded = false
+                        requestExit()
                     }
                 }
             }
@@ -787,82 +1008,59 @@ fun SessionScreen(
                             }
                         },
                     )
+                    RailIcon(
+                        icon = Icons.Rounded.Keyboard,
+                        contentDescription = "系统键盘",
+                        active = keyboardVisible,
+                        enabled = !session.viewOnly,
+                        onClick = {
+                            if (!session.viewOnly) {
+                                shortcutsVisible = false
+                                railPopup = null
+                                railExpanded = false
+                                if (keyboardVisible) {
+                                    closeKeyboard()
+                                } else {
+                                    dockCollapsed = false
+                                    keyboardVisible = true
+                                }
+                            }
+                        },
+                    )
+                    RailIcon(
+                        icon = if (transform.isZoomed) Icons.Rounded.ZoomOut else Icons.Rounded.ZoomIn,
+                        contentDescription = if (transform.isZoomed) "恢复全屏" else "一键放大",
+                        active = transform.isZoomed,
+                        enabled = session.phase == SessionPhase.CONNECTED && session.remoteWidth > 0,
+                        onClick = {
+                            railPopup = null
+                            railExpanded = false
+                            if (transform.isZoomed) {
+                                transform.reset()
+                            } else {
+                                val targetZoom = if (session.preferredZoom > 1.05f) session.preferredZoom else 1.8f
+                                transform.zoomTo(
+                                    bounds = canvasSize,
+                                    desktop = IntSize(session.remoteWidth, session.remoteHeight),
+                                    targetZoom = targetZoom,
+                                    focusRemote = Offset(session.cursorX, session.cursorY),
+                                )
+                            }
+                        },
+                    )
                     if (railExpanded) {
                         RailIcon(
-                            icon = Icons.Rounded.ArrowBack,
-                            contentDescription = "退出会话",
-                            onClick = {
-                                railExpanded = false
-                                requestExit()
-                            },
-                        )
-                        RailIcon(
-                            icon = Icons.Rounded.Keyboard,
-                            contentDescription = "系统键盘",
-                            active = keyboardVisible,
-                            enabled = !session.viewOnly,
-                            onClick = {
-                                if (!session.viewOnly) {
-                                    shortcutsVisible = false
-                                    railPopup = null
-                                    railExpanded = false
-                                    if (keyboardVisible) {
-                                        closeKeyboard()
-                                    } else {
-                                        dockCollapsed = false
-                                        keyboardVisible = true
-                                    }
-                                }
-                            },
-                        )
-                        RailIcon(
-                            icon = Icons.Rounded.TouchApp,
-                            contentDescription = "指针控制",
-                            active = railPopup == "pointer",
-                            onClick = { railPopup = if (railPopup == "pointer") null else "pointer" },
-                        )
-                        RailIcon(
                             icon = Icons.Rounded.FitScreen,
-                            contentDescription = "缩放",
-                            active = railPopup == "zoom",
-                            onClick = { railPopup = if (railPopup == "zoom") null else "zoom" },
-                        )
-                        RailIcon(
-                            icon = Icons.Rounded.Refresh,
-                            contentDescription = "刷新画面",
+                            contentDescription = "显示与清晰度",
+                            active = resolutionDialogVisible,
+                            enabled = session.phase == SessionPhase.CONNECTED,
                             onClick = {
+                                railPopup = null
                                 railExpanded = false
-                                session.requestFullFrame()
+                                closeKeyboard()
+                                resolutionDialogVisible = true
                             },
                         )
-                        RailIcon(
-                            icon = if (session.viewOnly) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
-                            contentDescription = "观察模式",
-                            active = session.viewOnly,
-                            onClick = {
-                                railExpanded = false
-                                session.toggleViewOnly()
-                            },
-                        )
-                        RailIcon(
-                            icon = Icons.Rounded.ContentPaste,
-                            contentDescription = "剪贴板同步",
-                            active = session.clipboardSync,
-                            onClick = {
-                                railExpanded = false
-                                session.updateClipboardSync(!session.clipboardSync)
-                            },
-                        )
-                        if (onEnterPip != null) {
-                            RailIcon(
-                                icon = Icons.Rounded.PictureInPictureAlt,
-                                contentDescription = "画中画",
-                                onClick = {
-                                    railExpanded = false
-                                    onEnterPip()
-                                },
-                            )
-                        }
                         RailIcon(
                             icon = Icons.Rounded.MoreVert,
                             contentDescription = "更多",
@@ -885,7 +1083,7 @@ fun SessionScreen(
 
             SessionPhase.ERROR -> ErrorOverlay(
                 session = session,
-                hasTextDraft = editor.text.isNotEmpty(),
+                hasTextDraft = visibleDraft.isNotEmpty(),
                 onRetry = { session.retry() },
                 onBack = { onExit() },
             )
@@ -902,7 +1100,20 @@ fun SessionScreen(
             onDismiss = { resolutionDialogVisible = false },
             onSelect = { label ->
                 resolutionDialogVisible = false
-                manualResolution = label
+                session.selectManualResolution(label)
+            },
+            onSelectZoom = { targetZoom ->
+                session.selectPreferredZoom(targetZoom)
+                if (targetZoom <= 1.01f) {
+                    transform.reset()
+                } else {
+                    transform.zoomTo(
+                        bounds = canvasSize,
+                        desktop = IntSize(session.remoteWidth, session.remoteHeight),
+                        targetZoom = targetZoom,
+                        focusRemote = Offset(session.cursorX, session.cursorY),
+                    )
+                }
             },
         )
     }
@@ -960,35 +1171,119 @@ private fun DisplayResolutionDialog(
     manualSize: IntSize?,
     onDismiss: () -> Unit,
     onSelect: (String?) -> Unit,
+    onSelectZoom: (Float) -> Unit,
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("分辨率") },
+        title = { Text("显示与清晰度") },
         text = {
             Column(
-                Modifier.heightIn(max = 340.dp).verticalScroll(rememberScrollState()),
+                Modifier.heightIn(max = 460.dp).verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Text("当前画面 ${session.remoteWidth} × ${session.remoteHeight}")
-                if (!session.usesVirtualDisplay) {
-                    Text("按手机窗口等比显示，传输保持原始分辨率。")
-                } else if (presets.isEmpty()) {
-                    Text("手机窗口比例超出虚拟屏可选尺寸。")
-                } else {
-                    PopupToggle(
-                        label = "自动匹配网络（默认 33.3%）",
-                        icon = Icons.Rounded.FitScreen,
-                        active = manualSize == null,
-                        onClick = { onSelect(null) },
+                Text(
+                    "显示模式",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = TextSecondary,
+                )
+                PopupToggle(
+                    label = "适配手机比例（虚拟屏 · 推荐，断开恢复 Mac 原屏）",
+                    icon = Icons.Rounded.Computer,
+                    active = session.usesVirtualDisplay,
+                    onClick = {
+                        if (!session.usesVirtualDisplay) {
+                            onDismiss()
+                            session.switchVirtualDisplay(true)
+                        }
+                    },
+                )
+                PopupToggle(
+                    label = "保持 Mac 原屏（不改显示器分辨率）",
+                    icon = Icons.Rounded.FitScreen,
+                    active = !session.usesVirtualDisplay,
+                    onClick = {
+                        if (session.usesVirtualDisplay) {
+                            onDismiss()
+                            session.switchVirtualDisplay(false)
+                        }
+                    },
+                )
+                if (session.usesVirtualDisplay) {
+                    HorizontalDivider(color = PanelBorder)
+                    Text(
+                        "虚拟屏清晰度",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = TextSecondary,
                     )
-                    presets.forEach { (label, size) ->
-                        PopupToggle(
-                            label = "$label · ${size.width} × ${size.height}",
-                            icon = Icons.Rounded.FitScreen,
-                            active = size == manualSize,
-                            onClick = { onSelect(label) },
+                    PopupToggle(
+                        label = "标准清晰（省流量、更流畅）",
+                        icon = Icons.Rounded.FitScreen,
+                        active = !session.virtualHiDpi,
+                        onClick = { session.selectVirtualHiDpi(false) },
+                    )
+                    PopupToggle(
+                        label = "高清 Retina（放大文字更锐利）",
+                        icon = Icons.Rounded.FitScreen,
+                        active = session.virtualHiDpi,
+                        onClick = { session.selectVirtualHiDpi(true) },
+                    )
+                    if (presets.size > 1) {
+                        HorizontalDivider(color = PanelBorder)
+                        Text(
+                            "分辨率档位（当前 ${session.remoteWidth}×${session.remoteHeight}）",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = TextSecondary,
                         )
+                        PopupToggle(
+                            label = "自动匹配网络",
+                            icon = Icons.Rounded.FitScreen,
+                            active = manualSize == null,
+                            onClick = { onSelect(null) },
+                        )
+                        presets.forEach { preset ->
+                            PopupToggle(
+                                label = "${preset.label} · ${preset.size.width}×${preset.size.height}",
+                                icon = Icons.Rounded.FitScreen,
+                                active = preset.size == manualSize,
+                                onClick = { onSelect(preset.label) },
+                            )
+                        }
                     }
+                }
+                HorizontalDivider(color = PanelBorder)
+                Text(
+                    "画面放大（记住本机偏好）",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = TextSecondary,
+                )
+                listOf(
+                    "适合全屏（1.0x）" to 1.0f,
+                    "舒适放大（1.6x）" to 1.6f,
+                    "大字放大（2.0x）" to 2.0f,
+                ).forEach { (label, factor) ->
+                    PopupToggle(
+                        label = label,
+                        icon = if (factor <= 1.01f) Icons.Rounded.FitScreen else Icons.Rounded.ZoomIn,
+                        active = abs(session.preferredZoom - factor) < 0.05f,
+                        onClick = { onSelectZoom(factor) },
+                    )
+                }
+                HorizontalDivider(color = PanelBorder)
+                Text(
+                    "传输画质（当前 ${session.activeColorBits} 位色）",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = TextSecondary,
+                )
+                QualityMode.entries.forEach { option ->
+                    PopupToggle(
+                        label = option.label,
+                        icon = Icons.Rounded.Tune,
+                        active = session.qualityMode == option,
+                        onClick = {
+                            onDismiss()
+                            session.selectQualityMode(option)
+                        },
+                    )
                 }
             }
         },
@@ -1008,6 +1303,7 @@ private fun RemoteCanvas(
     viewOnly: Boolean,
     transform: ViewTransform,
     onGestureStart: () -> Unit,
+    onLeftTap: () -> Unit,
     imeAnchor: Offset?,
     imeObscuredBottom: Int,
     canvasBounds: IntSize,
@@ -1016,6 +1312,8 @@ private fun RemoteCanvas(
     val connected = session.phase == SessionPhase.CONNECTED
     val desktop = IntSize(session.remoteWidth, session.remoteHeight)
     val dismissControls by rememberUpdatedState(onGestureStart)
+    val leftTapCallback by rememberUpdatedState(onLeftTap)
+    val haptic = LocalHapticFeedback.current
     val click = session.lastPointerClick
     // With the IME open the picture keeps its scale and is translated so the
     // last pointed position sits in the centre of the area above the keyboard.
@@ -1064,6 +1362,7 @@ private fun RemoteCanvas(
                 val downRemote = viewport().toRemote(down.position)
                 var lastRemote = downRemote ?: Offset.Zero
                 var dragging = false
+                var longPressDragging = false
                 var moved = false
                 var multiOrigin: Offset? = null
                 var multiTouch = MultiTouch.UNDECIDED
@@ -1075,11 +1374,24 @@ private fun RemoteCanvas(
                 fun releaseDrag() {
                     if (dragging) session.pointerUp(lastRemote.x, lastRemote.y)
                     dragging = false
+                    if (longPressDragging) session.releaseMouseButton(1)
+                    longPressDragging = false
                 }
 
                 try {
                     while (true) {
-                        val event = awaitPointerEvent()
+                        val event = if (!direct && !viewOnly && !moved && !longPressDragging && multiOrigin == null) {
+                            val waited = withTimeoutOrNull(350L) { awaitPointerEvent() }
+                            if (waited == null) {
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                longPressDragging = true
+                                session.pressMouseButton(1)
+                                continue
+                            }
+                            waited
+                        } else {
+                            awaitPointerEvent()
+                        }
                         if (event.changes.any { it.isConsumed }) break
                         val pressed = event.changes.filter { it.pressed }
                         if (pressed.isEmpty()) {
@@ -1153,9 +1465,11 @@ private fun RemoteCanvas(
                     releaseDrag()
                 }
                 val secondTap = multiOrigin
-                if (completed && !moved) {
-                    if (secondTap == null) click(down.position, 1)
-                    else if (multiTouch == MultiTouch.UNDECIDED && releasedAt - down.uptimeMillis < 520) {
+                if (completed && !moved && !longPressDragging) {
+                    if (secondTap == null) {
+                        click(down.position, 1)
+                        leftTapCallback()
+                    } else if (multiTouch == MultiTouch.UNDECIDED && releasedAt - down.uptimeMillis < 520) {
                         click(secondTap, 4)
                     }
                 }
@@ -1189,13 +1503,63 @@ private fun RemoteCanvas(
                 drawCircle(color.copy(alpha = opacity), radius, center, style = Stroke(2.5.dp.toPx()))
             }
         }
-        if (mode == SessionMode.TOUCHPAD && connected && !viewOnly) {
+        if (connected && !viewOnly && (mode == SessionMode.TOUCHPAD || session.isLeftDragging)) {
             val cursor = display.origin + Offset(session.cursorX, session.cursorY) * display.scale
             if (cursor.x in -40f..size.width + 40f && cursor.y in -40f..size.height + 40f) {
-                drawCursor(cursor.x, cursor.y, 17.dp.toPx())
+                val remoteCursor = session.remoteCursor
+                when {
+                    session.isLeftDragging -> drawDragCursor(cursor.x, cursor.y, 18.dp.toPx())
+                    remoteCursor != null -> {
+                        val maxDim = maxOf(remoteCursor.bitmap.width, remoteCursor.bitmap.height).coerceAtLeast(1)
+                        val minScale = 18.dp.toPx() / maxDim.toFloat()
+                        val cursorScale = maxOf(display.scale, minScale).coerceIn(0.6f, 3.0f)
+                        val dstW = (remoteCursor.bitmap.width * cursorScale).roundToInt().coerceAtLeast(1)
+                        val dstH = (remoteCursor.bitmap.height * cursorScale).roundToInt().coerceAtLeast(1)
+                        val dstX = (cursor.x - remoteCursor.hotspotX * cursorScale).roundToInt()
+                        val dstY = (cursor.y - remoteCursor.hotspotY * cursorScale).roundToInt()
+                        drawImage(
+                            image = remoteCursor.bitmap.asImageBitmap(),
+                            dstOffset = IntOffset(dstX, dstY),
+                            dstSize = IntSize(dstW, dstH),
+                            filterQuality = FilterQuality.Medium,
+                        )
+                    }
+                    else -> drawCursor(cursor.x, cursor.y, 17.dp.toPx())
+                }
             }
         }
     }
+}
+
+private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawDragCursor(x: Float, y: Float, s: Float) {
+    val center = Offset(x, y)
+    val haloRadius = s * 0.92f
+    drawCircle(Color(0x4438DCFF), radius = haloRadius, center = center)
+    drawCircle(Color(0xEE38DCFF), radius = haloRadius, center = center, style = Stroke(width = 2.2f))
+    val arm = s * 0.56f
+    val tip = s * 0.22f
+    val outline = Stroke(width = 4.2f, cap = StrokeCap.Round)
+    val inner = Stroke(width = 2.0f, cap = StrokeCap.Round)
+    val axes = listOf(
+        Offset(x - arm, y) to Offset(x + arm, y),
+        Offset(x, y - arm) to Offset(x, y + arm),
+    )
+    axes.forEach { (start, end) ->
+        drawLine(Color(0xCC000000), start, end, strokeWidth = outline.width, cap = StrokeCap.Round)
+        drawLine(Color.White, start, end, strokeWidth = inner.width, cap = StrokeCap.Round)
+    }
+    val arrows = Path().apply {
+        // Up
+        moveTo(x - tip, y - arm + tip); lineTo(x, y - arm); lineTo(x + tip, y - arm + tip)
+        // Down
+        moveTo(x - tip, y + arm - tip); lineTo(x, y + arm); lineTo(x + tip, y + arm - tip)
+        // Left
+        moveTo(x - arm + tip, y - tip); lineTo(x - arm, y); lineTo(x - arm + tip, y + tip)
+        // Right
+        moveTo(x + arm - tip, y - tip); lineTo(x + arm, y); lineTo(x + arm - tip, y + tip)
+    }
+    drawPath(arrows, Color(0xCC000000), style = outline)
+    drawPath(arrows, Color.White, style = inner)
 }
 
 private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawCursor(x: Float, y: Float, s: Float) {
@@ -1216,6 +1580,167 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawCursor(x: Float
 // ---------------------------------------------------------------------------
 // Chrome: right-edge icon rail + popup panels
 // ---------------------------------------------------------------------------
+
+@Composable
+private fun BottomMouseButtons(
+    modifier: Modifier = Modifier,
+    onPress: (Int) -> Unit,
+    onRelease: (Int, Boolean) -> Unit,
+    onClick: (Int) -> Unit,
+) {
+    Row(
+        modifier = modifier
+            .width(124.dp)
+            .height(36.dp)
+            .clip(RoundedCornerShape(15.dp))
+            .background(Panel.copy(alpha = 0.36f))
+            .border(1.dp, PanelBorder.copy(alpha = 0.38f), RoundedCornerShape(15.dp)),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        TranslucentMouseButton(
+            label = "左键",
+            button = 1,
+            modifier = Modifier.weight(1f),
+            onPress = onPress,
+            onRelease = onRelease,
+            onClick = onClick,
+        )
+        Box(
+            Modifier
+                .width(1.dp)
+                .height(18.dp)
+                .background(PanelBorder.copy(alpha = 0.45f)),
+        )
+        TranslucentMouseButton(
+            label = "右键",
+            button = 4,
+            modifier = Modifier.weight(1f),
+            onPress = onPress,
+            onRelease = onRelease,
+            onClick = onClick,
+        )
+    }
+}
+
+@Composable
+private fun TranslucentMouseButton(
+    label: String,
+    button: Int,
+    modifier: Modifier = Modifier,
+    onPress: (Int) -> Unit,
+    onRelease: (Int, Boolean) -> Unit,
+    onClick: (Int) -> Unit,
+) {
+    var pressed by remember { mutableStateOf(false) }
+    val currentOnPress by rememberUpdatedState(onPress)
+    val currentOnRelease by rememberUpdatedState(onRelease)
+    val currentOnClick by rememberUpdatedState(onClick)
+
+    DisposableEffect(button) {
+        onDispose {
+            if (pressed) {
+                pressed = false
+                currentOnRelease(button, false)
+            }
+        }
+    }
+
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(if (pressed) Accent.copy(alpha = 0.45f) else Color.Transparent)
+            .semantics {
+                contentDescription = label
+                onClick(label = label) {
+                    currentOnClick(button)
+                    true
+                }
+            }
+            .pointerInput(button) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    down.consume()
+                    pressed = true
+                    currentOnPress(button)
+                    var quickTap = false
+                    try {
+                        val up = waitForUpOrCancellation()
+                        if (up != null) {
+                            up.consume()
+                            quickTap = (up.uptimeMillis - down.uptimeMillis) < 320L
+                        }
+                    } finally {
+                        pressed = false
+                        currentOnRelease(button, quickTap)
+                    }
+                }
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        MouseClickIcon(
+            isRight = button == 4,
+            pressed = pressed,
+            modifier = Modifier.size(width = 16.dp, height = 22.dp),
+        )
+    }
+}
+
+@Composable
+private fun MouseClickIcon(
+    isRight: Boolean,
+    pressed: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val outlineColor = if (pressed) OnAccent else TextPrimary.copy(alpha = 0.88f)
+    val fillColor = if (pressed) OnAccent else Accent.copy(alpha = 0.92f)
+    Canvas(modifier = modifier) {
+        val strokeWidth = 1.5.dp.toPx()
+        val inset = strokeWidth / 2f
+        val bodyWidth = size.width - strokeWidth
+        val bodyHeight = size.height - strokeWidth
+        val corner = CornerRadius(bodyWidth * 0.48f, bodyWidth * 0.48f)
+        val bodyPath = Path().apply {
+            addRoundRect(
+                RoundRect(
+                    rect = Rect(inset, inset, inset + bodyWidth, inset + bodyHeight),
+                    cornerRadius = corner,
+                ),
+            )
+        }
+        val midX = size.width / 2f
+        val splitY = inset + bodyHeight * 0.44f
+
+        clipPath(bodyPath) {
+            if (isRight) {
+                drawRect(
+                    color = fillColor,
+                    topLeft = Offset(midX, 0f),
+                    size = Size(size.width - midX, splitY),
+                )
+            } else {
+                drawRect(
+                    color = fillColor,
+                    topLeft = Offset.Zero,
+                    size = Size(midX, splitY),
+                )
+            }
+        }
+
+        drawPath(bodyPath, color = outlineColor, style = Stroke(width = strokeWidth))
+        drawLine(
+            color = outlineColor,
+            start = Offset(inset, splitY),
+            end = Offset(size.width - inset, splitY),
+            strokeWidth = strokeWidth,
+        )
+        drawLine(
+            color = outlineColor,
+            start = Offset(midX, inset),
+            end = Offset(midX, splitY),
+            strokeWidth = strokeWidth,
+        )
+    }
+}
 
 @Composable
 private fun RailIcon(
@@ -1306,38 +1831,6 @@ private fun PopupAction(
 }
 
 @Composable
-private fun BarButton(
-    label: String,
-    icon: androidx.compose.ui.graphics.vector.ImageVector?,
-    modifier: Modifier = Modifier,
-    onClick: () -> Unit,
-) {
-    Row(
-        modifier
-            .clip(RoundedCornerShape(13.dp))
-            .background(PanelSoft)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 11.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        if (icon != null) {
-            Icon(
-                icon,
-                contentDescription = null,
-                tint = TextSecondary,
-                modifier = Modifier.size(15.dp),
-            )
-            Spacer(Modifier.width(4.dp))
-        }
-        Text(
-            label,
-            style = MaterialTheme.typography.labelMedium,
-            color = TextPrimary,
-        )
-    }
-}
-
-@Composable
 private fun ModifierKey(label: String, active: Boolean, onClick: () -> Unit) {
     Box(
         Modifier
@@ -1376,18 +1869,16 @@ private fun KeyCap(label: String, keysym: Int, onKey: (Int) -> Unit) {
 @Composable
 private fun ImeKeyDock(
     sticky: KeyModifiers,
-    holdDraft: Boolean,
     writing: Boolean,
     feedback: String?,
-    draftLength: Int,
     collapsed: Boolean,
     onToggleCtrl: () -> Unit,
     onToggleAlt: () -> Unit,
     onToggleMeta: () -> Unit,
     onToggleShift: () -> Unit,
     onKey: (Int) -> Unit,
-    onToggleHold: () -> Unit,
-    onSend: () -> Unit,
+    onPaste: () -> Unit,
+    onRightClick: () -> Unit,
     onShortcuts: () -> Unit,
     onCollapse: () -> Unit,
     onExpand: () -> Unit,
@@ -1446,19 +1937,8 @@ private fun ImeKeyDock(
                 ModifierKey("⌘", sticky.meta, onToggleMeta)
                 Spacer(Modifier.width(4.dp))
                 ModifierKey("⇧", sticky.shift, onToggleShift)
-                TextButton(onClick = onToggleHold) {
-                    Text(if (holdDraft) "即时" else "暂存", style = MaterialTheme.typography.labelSmall)
-                }
-                if (holdDraft && draftLength > 0) {
-                    Text(
-                        "草稿 $draftLength 字",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = TextTertiary,
-                        maxLines = 1,
-                    )
-                }
                 val status = when {
-                    writing -> "正在写入连接…"
+                    writing -> "正在输入…"
                     feedback != null -> feedback
                     else -> null
                 }
@@ -1469,14 +1949,42 @@ private fun ImeKeyDock(
                         color = TextSecondary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f).padding(horizontal = 4.dp),
+                        modifier = Modifier.weight(1f).padding(horizontal = 6.dp),
                     )
                 } else {
                     Spacer(Modifier.weight(1f))
                 }
-                TextButton(onClick = onSend, enabled = !writing && draftLength > 0) {
-                    Text("发送")
+                Box(
+                    Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(PanelSoft)
+                        .clickable(onClick = onPaste)
+                        .padding(horizontal = 10.dp, vertical = 7.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        "⌘V",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = TextPrimary,
+                    )
                 }
+                Spacer(Modifier.width(5.dp))
+                Box(
+                    Modifier
+                        .size(width = 36.dp, height = 32.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(PanelSoft)
+                        .semantics { contentDescription = "鼠标右键" }
+                        .clickable(onClick = onRightClick),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    MouseClickIcon(
+                        isRight = true,
+                        pressed = false,
+                        modifier = Modifier.size(width = 13.dp, height = 18.dp),
+                    )
+                }
+                Spacer(Modifier.width(4.dp))
                 IconButton(onClick = onClose, modifier = Modifier.size(34.dp)) {
                     Icon(Icons.Rounded.KeyboardHide, contentDescription = "收起键盘", tint = TextSecondary)
                 }
@@ -1516,7 +2024,7 @@ private fun ConnectingOverlay(session: SessionViewModel, onCancel: () -> Unit) {
             )
             Spacer(Modifier.height(6.dp))
             Text(
-                text = session.profile.endpoint,
+                text = session.activeEndpoint,
                 style = MaterialTheme.typography.bodySmall,
                 color = TextTertiary,
             )
@@ -1683,7 +2191,7 @@ private fun ShortcutsSheet(onShortcut: (Int, KeyModifiers) -> Unit) {
 }
 
 private fun shareDiagnostics(context: Context, session: SessionViewModel) {
-    val file = java.io.File(context.cacheDir, "screenport-diagnostics.txt")
+    val file = java.io.File(context.cacheDir, "glassport-diagnostics.txt")
     val text = runCatching { session.writeDiagnostics(file) }.getOrElse { failure ->
         Toast.makeText(context, failure.message ?: "无法写入诊断日志", Toast.LENGTH_LONG).show()
         return
@@ -1695,10 +2203,20 @@ private fun shareDiagnostics(context: Context, session: SessionViewModel) {
         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
     }
     runCatching {
-        context.startActivity(Intent.createChooser(share, "分享诊断日志").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        context.startActivity(Intent.createChooser(share, "导出诊断日志").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }.onFailure {
-        Toast.makeText(context, "没有可用的分享应用，日志已写入 cache/screenport-diagnostics.txt", Toast.LENGTH_LONG).show()
+        Toast.makeText(context, "没有可用的分享应用，日志已写入 cache/glassport-diagnostics.txt", Toast.LENGTH_LONG).show()
     }
+}
+
+/**
+ * Converts a single ASCII character typed on the soft keyboard into an X11 keysym
+ * when a non-Shift sticky modifier (⌃/⌥/⌘) is active on the keyboard dock.
+ */
+internal fun resolveStickyShortcutKeysym(char: Char, modifiers: KeyModifiers): Int? {
+    if (!modifiers.ctrl && !modifiers.alt && !modifiers.meta) return null
+    if (char !in ' '..'~') return null
+    return if (char in 'A'..'Z') char.lowercaseChar().code else char.code
 }
 
 fun Context.findActivity(): Activity? {

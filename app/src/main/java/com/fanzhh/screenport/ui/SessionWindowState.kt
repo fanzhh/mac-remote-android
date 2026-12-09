@@ -2,6 +2,7 @@ package com.fanzhh.screenport.ui
 
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 
@@ -15,4 +16,5 @@ object SessionWindowState {
     var inPip by mutableStateOf(false)
     var autoPip by mutableStateOf(true)
     var aspectRatio by mutableFloatStateOf(1.6f)
+    var windowFocusCount by mutableIntStateOf(0)
 }

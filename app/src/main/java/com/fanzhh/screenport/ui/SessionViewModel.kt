@@ -20,8 +20,11 @@ import com.fanzhh.screenport.data.AppSettings
 import com.fanzhh.screenport.data.ChinesePasteChannel
 import com.fanzhh.screenport.data.HostProfile
 import com.fanzhh.screenport.data.ProfileStore
+import com.fanzhh.screenport.data.SessionMode
 import com.fanzhh.screenport.net.createTransport
+import com.fanzhh.screenport.net.isLanHost
 import com.fanzhh.screenport.net.RfbTransport
+import com.fanzhh.screenport.net.selectReachableProfile
 import com.fanzhh.screenport.net.SshConnectionException
 import com.fanzhh.screenport.net.SshTransport
 import com.fanzhh.screenport.protocol.AuthMode
@@ -29,10 +32,14 @@ import com.fanzhh.screenport.protocol.CountingInputStream
 import com.fanzhh.screenport.protocol.Credentials
 import com.fanzhh.screenport.protocol.DirtyRect
 import com.fanzhh.screenport.protocol.KeyModifiers
+import com.fanzhh.screenport.protocol.RemoteCursor
+import com.fanzhh.screenport.protocol.RemoteCursorKind
 import com.fanzhh.screenport.protocol.RfbCallbacks
 import com.fanzhh.screenport.protocol.RfbClient
 import com.fanzhh.screenport.protocol.RfbException
 import com.fanzhh.screenport.protocol.RfbOptions
+import com.fanzhh.screenport.protocol.RfbPixelFormat
+import com.fanzhh.screenport.protocol.VirtualDisplayUnsupportedException
 import com.fanzhh.screenport.protocol.X11Keys
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -40,6 +47,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -60,18 +68,186 @@ import kotlin.math.roundToInt
 
 enum class SessionPhase { CONNECTING, CONNECTED, ERROR, CLOSED }
 
+enum class QualityMode(val label: String, val fixedFormat: RfbPixelFormat?) {
+    AUTO("自动（推荐）", null),
+    HIGH("高清 32 位", RfbPixelFormat.TRUE_COLOR_32),
+    BALANCED("流畅 16 位", RfbPixelFormat.RGB565_16),
+}
+
+internal fun initialPixelFormatFor(mode: QualityMode, lanHost: Boolean): RfbPixelFormat =
+    mode.fixedFormat ?: if (lanHost) RfbPixelFormat.TRUE_COLOR_32 else RfbPixelFormat.RGB565_16
+
+internal fun isAutoReconnectable(failure: Throwable?): Boolean = when (failure) {
+    null -> true
+    is RfbException, is SshConnectionException -> false
+    is IOException -> true
+    else -> false
+}
+
+internal fun reconnectDelayMillis(attempt: Int): Long = when (attempt) {
+    1 -> 1_500L
+    2 -> 3_000L
+    else -> 5_000L
+}
+
+internal data class LocalClipSnapshot(val text: String, val timestamp: Long)
+
+/**
+ * Tracks phone and Mac clipboard snapshots independently so a remote Mac copy
+ * can never be clobbered back by stale phone clipboard text when Android
+ * window focus changes or delays/blocks setPrimaryClip().
+ */
+internal class ClipboardSyncState {
+    var lastObservedLocal: LocalClipSnapshot? = null
+        private set
+    var lastRemoteText: String? = null
+        private set
+    var pendingLocalWrite: String? = null
+        private set
+
+    fun shouldPushLocal(current: LocalClipSnapshot?, force: Boolean): Boolean {
+        if (current == null || current.text.isBlank() || current.text.length > 256 * 1024) {
+            return false
+        }
+        val previous = lastObservedLocal
+        val unchanged = previous != null &&
+            current.text == previous.text &&
+            (current.timestamp == previous.timestamp || current.timestamp == 0L || previous.timestamp == 0L)
+        if (!force && unchanged) return false
+        lastObservedLocal = current
+        if (!force && current.text == lastRemoteText) return false
+        return true
+    }
+
+    fun notePushedToRemote(text: String) {
+        lastRemoteText = text
+        pendingLocalWrite = null
+    }
+
+    fun onRemoteReceived(text: String, force: Boolean): Boolean {
+        if (text.isEmpty()) return false
+        val changed = text != lastRemoteText
+        lastRemoteText = text
+        if (!force && !changed) return false
+        pendingLocalWrite = text
+        return true
+    }
+
+    fun confirmLocalWrite(actualAfterWrite: LocalClipSnapshot?, expectedText: String) {
+        if (actualAfterWrite != null && actualAfterWrite.text == expectedText) {
+            lastObservedLocal = actualAfterWrite
+            if (pendingLocalWrite == expectedText) pendingLocalWrite = null
+        }
+    }
+
+    fun clearPendingLocalWrite() {
+        pendingLocalWrite = null
+    }
+}
+
+/**
+ * Decides when a virtual-display session should renegotiate color depth after
+ * resolution scaling can no longer help (for example when a portrait phone is
+ * already pinned at the 800 px width floor).
+ */
+internal class VirtualColorDepthAdapter {
+    private var lastFrameNanos = 0L
+    private var nextChangeNanos = 0L
+    private var slowFrames = 0
+    private var fastFrames = 0
+
+    fun reset(nowNanos: Long, warmupNanos: Long = WARMUP_NANOS) {
+        lastFrameNanos = 0L
+        nextChangeNanos = nowNanos + warmupNanos
+        slowFrames = 0
+        fastFrames = 0
+    }
+
+    fun observe(
+        receivedAtNanos: Long,
+        receiveNanos: Long,
+        currentFormat: RfbPixelFormat,
+        atLowestResolution: Boolean,
+        atHighestResolution: Boolean,
+        lanHost: Boolean,
+    ): RfbPixelFormat? {
+        val idleGap = if (lastFrameNanos == 0L) 0L else (receivedAtNanos - receiveNanos) - lastFrameNanos
+        if (lastFrameNanos == 0L || idleGap > IDLE_RESET_NANOS) {
+            slowFrames = 0
+            fastFrames = 0
+        }
+        lastFrameNanos = receivedAtNanos
+
+        if (atLowestResolution && receiveNanos >= SLOW_FRAME_NANOS) {
+            slowFrames++
+            fastFrames = 0
+        } else if (atHighestResolution && receiveNanos <= FAST_FRAME_NANOS) {
+            fastFrames++
+            slowFrames = 0
+        } else {
+            slowFrames = 0
+            fastFrames = 0
+        }
+
+        if (receivedAtNanos < nextChangeNanos) return null
+
+        if (atLowestResolution && slowFrames >= SLOW_STREAK_TO_DOWNSHIFT) {
+            // macOS screensharingd rejects 8-bit SetPixelFormat ("Only 16 or 32 bit
+            // pixels supported"), so 16-bit RGB565 is the lowest valid Apple depth.
+            val lower = when (currentFormat) {
+                RfbPixelFormat.TRUE_COLOR_32 -> RfbPixelFormat.RGB565_16
+                RfbPixelFormat.RGB565_16, RfbPixelFormat.RGB332_8 -> null
+            }
+            if (lower != null) {
+                slowFrames = 0
+                fastFrames = 0
+                nextChangeNanos = receivedAtNanos + DOWNSHIFT_COOLDOWN_NANOS
+                return lower
+            }
+        }
+
+        if (atHighestResolution && fastFrames >= FAST_STREAK_TO_UPSHIFT) {
+            val higher = when (currentFormat) {
+                RfbPixelFormat.RGB332_8 -> RfbPixelFormat.RGB565_16
+                RfbPixelFormat.RGB565_16 -> if (lanHost) RfbPixelFormat.TRUE_COLOR_32 else null
+                RfbPixelFormat.TRUE_COLOR_32 -> null
+            }
+            if (higher != null) {
+                slowFrames = 0
+                fastFrames = 0
+                nextChangeNanos = receivedAtNanos + UPSHIFT_COOLDOWN_NANOS
+                return higher
+            }
+        }
+        return null
+    }
+
+    companion object {
+        internal const val WARMUP_NANOS = 8_000_000_000L
+        internal const val IDLE_RESET_NANOS = 5_000_000_000L
+        internal const val SLOW_FRAME_NANOS = 500_000_000L
+        internal const val FAST_FRAME_NANOS = 60_000_000L
+        internal const val SLOW_STREAK_TO_DOWNSHIFT = 3
+        internal const val FAST_STREAK_TO_UPSHIFT = 20
+        internal const val DOWNSHIFT_COOLDOWN_NANOS = 30_000_000_000L
+        internal const val UPSHIFT_COOLDOWN_NANOS = 45_000_000_000L
+    }
+}
+
 /**
  * Owns one VNC session: the transport (direct or SSH), the RFB client, the
  * decoded framebuffer, input forwarding and clipboard sync.
  *
- * All socket writes happen on a dedicated input thread so that pointer moves
- * stay ordered and never block the UI thread.
+ * Pointer and key writes run on a dedicated input thread, while out-of-band
+ * SSH clipboard writes run on a separate clipboard thread so a slow remote
+ * paste can never freeze clicks or keystrokes.
  */
 class SessionViewModel(
     context: Context,
     val profile: HostProfile,
     private val store: ProfileStore,
     initialSettings: AppSettings,
+    private val onFirstConnected: (() -> Unit)? = null,
 ) {
     private val appContext = context.applicationContext
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -79,17 +255,61 @@ class SessionViewModel(
     private val inputExecutor = Executors.newSingleThreadExecutor { runnable ->
         Thread(runnable, "screenport-input").apply { isDaemon = true }
     }
+    private val clipboardExecutor = Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "screenport-clipboard").apply { isDaemon = true }
+    }
 
     private var job: Job? = null
+    private var reconnectJob: Job? = null
+    private var clipboardPollJob: Job? = null
+    private var everConnected = false
+    private val clipboardPollInFlight = AtomicBoolean(false)
+    private var pendingRemotePullCallback: ((String?) -> Unit)? = null
+    private var lastRightClickNanos = 0L
 
     @Volatile private var transport: RfbTransport? = null
+    @Volatile private var activeSocket: java.net.Socket? = null
     @Volatile private var rfb: RfbClient? = null
     @Volatile private var counting: CountingInputStream? = null
     @Volatile private var connectionId = 0
+    @Volatile private var sessionIsLanHost = false
+    @Volatile private var lastRequestedVirtualSize: IntSize? = null
+    private val pendingVirtualFormatSwitch = AtomicReference<RfbPixelFormat?>(null)
+    private val pendingDisplayModeSwitch = AtomicReference<Boolean?>(null)
+    private val renegotiatingVirtualFormat = AtomicBoolean(false)
+    private val virtualColorDepthAdapter = VirtualColorDepthAdapter()
     private val frameDispatchPending = AtomicBoolean(false)
+    @Volatile private var heldMouseButtons = 0
 
-    val usesVirtualDisplay: Boolean
-        get() = profile.appleVirtualDisplay && profile.sshEnabled
+    var usesVirtualDisplay by mutableStateOf(
+        profile.appleVirtualDisplay &&
+            profile.authMode != AuthMode.VNC_PASSWORD &&
+            profile.authMode != AuthMode.NONE,
+    )
+        private set
+
+    var displayNotice by mutableStateOf<String?>(null)
+        private set
+
+    fun clearDisplayNotice() {
+        displayNotice = null
+    }
+
+    class CursorGraphic(
+        val bitmap: Bitmap,
+        val hotspotX: Int,
+        val hotspotY: Int,
+        val kind: RemoteCursorKind,
+    )
+
+    var remoteCursor by mutableStateOf<CursorGraphic?>(null)
+        private set
+
+    var isLeftDragging by mutableStateOf(false)
+        private set
+
+    var autoKeyboardOnText by mutableStateOf(initialSettings.autoKeyboardOnText)
+        private set
 
     // --- Diagnostics -------------------------------------------------------------
     // Content-free: lengths, durations and state only. Never user text.
@@ -111,7 +331,7 @@ class SessionViewModel(
     fun writeDiagnostics(target: java.io.File): String {
         val snapshot = synchronized(diagnosticsLock) { diagnostics.toList() }
         val text = buildString {
-            appendLine("ScreenPort 诊断日志")
+            appendLine("GlassPort 诊断日志")
             appendLine("会话 ${profile.displayName} · ${profile.endpoint} · ssh=${profile.sshEnabled} · 虚拟显示=$usesVirtualDisplay")
             appendLine("生成 ${java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.US).format(java.util.Date())} · 条目 ${snapshot.size}")
             snapshot.forEach { appendLine("${it.atMillis}  ${it.message}") }
@@ -122,13 +342,14 @@ class SessionViewModel(
 
     private val displayResizeMutex = Mutex()
 
-    suspend fun resizeVirtualDisplay(size: IntSize) {
+    suspend fun resizeVirtualDisplay(size: IntSize, hiDpi: Boolean = virtualHiDpi) {
         if (!usesVirtualDisplay) return
+        lastRequestedVirtualSize = size
         val client = rfb ?: throw IOException("屏幕共享已断开")
         withContext(Dispatchers.IO) {
             displayResizeMutex.withLock {
                 ensureActive()
-                if (rfb === client) client.requestVirtualDisplaySize(size.width, size.height)
+                if (rfb === client) client.requestVirtualDisplaySize(size.width, size.height, hiDpi)
             }
         }
     }
@@ -150,39 +371,112 @@ class SessionViewModel(
     }
 
     private fun resetResolutionSamples() {
+        val now = System.nanoTime()
         lastActiveFrameNanos = 0L
-        nextResolutionChangeNanos = System.nanoTime() + 6_000_000_000L
+        nextResolutionChangeNanos = now + 6_000_000_000L
         slowFrames = 0
         fastFrames = 0
+        virtualColorDepthAdapter.reset(now)
     }
 
     private fun observeVirtualFrame(receivedAt: Long, receiveNanos: Long) {
-        if (automaticResolutionCount <= 1) return
-        if (automaticResolutionIndex < 0) automaticResolutionIndex = automaticResolutionCount - 1
-        if (lastActiveFrameNanos == 0L || receivedAt - lastActiveFrameNanos > 2_500_000_000L) {
-            slowFrames = 0
-            fastFrames = 0
+        if (!usesVirtualDisplay) return
+        if (automaticResolutionCount > 1) {
+            if (automaticResolutionIndex < 0) automaticResolutionIndex = automaticResolutionCount - 1
+            val idleGap = if (lastActiveFrameNanos == 0L) 0L else (receivedAt - receiveNanos) - lastActiveFrameNanos
+            if (lastActiveFrameNanos == 0L || idleGap > 2_500_000_000L) {
+                slowFrames = 0
+                fastFrames = 0
+            }
+            lastActiveFrameNanos = receivedAt
+            slowFrames = if (receiveNanos >= 150_000_000L) slowFrames + 1 else 0
+            fastFrames = if (receiveNanos <= 45_000_000L) fastFrames + 1 else 0
+            val cooling = receivedAt < nextResolutionChangeNanos
+            if (slowFrames == 3 || fastFrames == 10) {
+                recordDiagnostic("自动档 slow=$slowFrames fast=$fastFrames 档位=$automaticResolutionIndex 冷却=$cooling")
+            }
+            if (!cooling) {
+                val next = when {
+                    slowFrames >= 3 -> (automaticResolutionIndex + 1).coerceAtMost(automaticResolutionCount - 1)
+                    fastFrames >= 10 -> (automaticResolutionIndex - 1).coerceAtLeast(0)
+                    else -> automaticResolutionIndex
+                }
+                if (next != automaticResolutionIndex) {
+                    nextResolutionChangeNanos = receivedAt + 12_000_000_000L
+                    slowFrames = 0
+                    fastFrames = 0
+                    val previous = automaticResolutionIndex
+                    automaticResolutionIndex = next
+                    recordDiagnostic("自动换档 $previous→$next")
+                    virtualColorDepthAdapter.reset(receivedAt)
+                    return
+                }
+            }
         }
-        lastActiveFrameNanos = receivedAt
-        slowFrames = if (receiveNanos >= 150_000_000L) slowFrames + 1 else 0
-        fastFrames = if (receiveNanos <= 45_000_000L) fastFrames + 1 else 0
-        val cooling = receivedAt < nextResolutionChangeNanos
-        if (slowFrames == 3 || fastFrames == 10) {
-            recordDiagnostic("自动档 slow=$slowFrames fast=$fastFrames 档位=$automaticResolutionIndex 冷却=$cooling")
+
+        if (qualityMode != QualityMode.AUTO || pendingText != null || renegotiatingVirtualFormat.get()) return
+        val currentFormat = rfb?.currentPixelFormat ?: return
+        val atLowestResolution = automaticResolutionCount <= 1 || automaticResolutionIndex >= automaticResolutionCount - 1
+        val atHighestResolution = automaticResolutionCount <= 1 || automaticResolutionIndex <= 0
+        val nextFormat = virtualColorDepthAdapter.observe(
+            receivedAtNanos = receivedAt,
+            receiveNanos = receiveNanos,
+            currentFormat = currentFormat,
+            atLowestResolution = atLowestResolution,
+            atHighestResolution = atHighestResolution,
+            lanHost = sessionIsLanHost,
+        ) ?: return
+        recordDiagnostic("虚拟屏自动切色深 ${currentFormat.bitsPerPixel}→${nextFormat.bitsPerPixel}位")
+        triggerVirtualFormatSwitch(nextFormat)
+    }
+
+    private fun triggerVirtualFormatSwitch(target: RfbPixelFormat) {
+        if (!usesVirtualDisplay || phase != SessionPhase.CONNECTED || transport == null) return
+        if (!renegotiatingVirtualFormat.compareAndSet(false, true)) return
+        pendingVirtualFormatSwitch.set(target)
+        closeActiveRfbForRenegotiation()
+    }
+
+    /** Switches between phone-proportioned Apple Virtual Display and native physical screen mirroring. */
+    fun switchVirtualDisplay(enabled: Boolean) {
+        if (enabled == usesVirtualDisplay) return
+        if (enabled && (profile.authMode == AuthMode.VNC_PASSWORD || profile.authMode == AuthMode.NONE)) {
+            displayNotice = "适配手机虚拟屏需要使用 Mac 账户密码登录"
+            return
         }
-        if (cooling) return
-        val next = when {
-            slowFrames >= 3 -> (automaticResolutionIndex + 1).coerceAtMost(automaticResolutionCount - 1)
-            fastFrames >= 10 -> (automaticResolutionIndex - 1).coerceAtLeast(0)
-            else -> return
+        usesVirtualDisplay = enabled
+        lastRequestedVirtualSize = null
+        automaticResolutionIndex = -1
+        remoteCursor = null
+        remoteWidth = 0
+        remoteHeight = 0
+        displayNotice = if (enabled) "正在切换为适配手机虚拟屏…" else "正在释放虚拟屏并恢复 Mac 原屏…"
+        persistHostPreference { it.copy(appleVirtualDisplay = enabled) }
+        recordDiagnostic(if (enabled) "会话内切换为适配手机虚拟屏" else "会话内切换为保持 Mac 原屏")
+        if (phase != SessionPhase.CONNECTED || transport == null) return
+        if (!renegotiatingVirtualFormat.compareAndSet(false, true)) return
+        pendingDisplayModeSwitch.set(enabled)
+        closeActiveRfbForRenegotiation()
+    }
+
+    private fun closeActiveRfbForRenegotiation() {
+        val (oldClient, oldSocket) = synchronized(connectionLock) {
+            val pair = rfb to activeSocket
+            rfb = null
+            activeSocket = null
+            pair
         }
-        if (next == automaticResolutionIndex) return
-        nextResolutionChangeNanos = receivedAt + 12_000_000_000L
-        slowFrames = 0
-        fastFrames = 0
-        val previous = automaticResolutionIndex
-        automaticResolutionIndex = next
-        recordDiagnostic("自动换档 $previous→$next")
+        Dispatchers.IO.dispatch(EmptyCoroutineContext) {
+            runCatching { oldSocket?.close() }
+            runCatching { oldClient?.close() }
+        }
+    }
+
+    fun updateAutoKeyboardOnText(enabled: Boolean) {
+        if (autoKeyboardOnText == enabled) return
+        autoKeyboardOnText = enabled
+        settings = settings.copy(autoKeyboardOnText = enabled)
+        store.saveSettings(settings)
     }
 
     // --- Observable session state ------------------------------------------------
@@ -214,6 +508,90 @@ class SessionViewModel(
     var bytesPerSecond by mutableLongStateOf(0L)
         private set
 
+    var activeEndpoint by mutableStateOf(profile.endpoint)
+        private set
+
+    var reconnecting by mutableStateOf(false)
+        private set
+
+    var reconnectAttempt by mutableIntStateOf(0)
+        private set
+
+    val maxReconnectAttempts: Int = 3
+
+    var qualityMode by mutableStateOf(profile.preferredQuality)
+        private set
+
+    var sessionMode by mutableStateOf(profile.preferredMode)
+        private set
+
+    var manualResolution by mutableStateOf(profile.preferredResolution)
+        private set
+
+    var virtualHiDpi by mutableStateOf(profile.preferredVirtualHiDpi)
+        private set
+
+    var preferredZoom by mutableFloatStateOf(profile.preferredZoom.coerceIn(1.0f, 3.0f))
+        private set
+
+    var activeColorBits by mutableIntStateOf(32)
+        private set
+
+    private fun persistHostPreference(transform: (HostProfile) -> HostProfile) {
+        runCatching {
+            val saved = store.loadHosts().firstOrNull { it.id == profile.id } ?: return
+            store.upsert(transform(saved))
+        }
+    }
+
+    fun updateSessionMode(mode: SessionMode) {
+        if (sessionMode == mode) return
+        sessionMode = mode
+        persistHostPreference { it.copy(preferredMode = mode) }
+    }
+
+    fun selectManualResolution(label: String?) {
+        if (manualResolution == label) return
+        manualResolution = label
+        persistHostPreference { it.copy(preferredResolution = label) }
+    }
+
+    fun selectVirtualHiDpi(enabled: Boolean) {
+        if (virtualHiDpi == enabled) return
+        virtualHiDpi = enabled
+        lastRequestedVirtualSize = null
+        automaticResolutionIndex = -1
+        persistHostPreference { it.copy(preferredVirtualHiDpi = enabled) }
+        recordDiagnostic(if (enabled) "虚拟屏切换 Retina HiDPI 2x" else "虚拟屏切换标准 1x")
+    }
+
+    fun selectPreferredZoom(zoom: Float) {
+        val clamped = zoom.coerceIn(1.0f, 3.0f)
+        if (abs(preferredZoom - clamped) < 0.01f) return
+        preferredZoom = clamped
+        persistHostPreference { it.copy(preferredZoom = clamped) }
+    }
+
+    fun selectQualityMode(mode: QualityMode) {
+        if (qualityMode == mode) return
+        qualityMode = mode
+        persistHostPreference { it.copy(preferredQuality = mode) }
+        recordDiagnostic("切换画质 ${mode.label}")
+        if (phase != SessionPhase.CONNECTED) return
+        if (usesVirtualDisplay) {
+            val target = initialPixelFormatFor(mode, sessionIsLanHost)
+            if (rfb?.currentPixelFormat == target) {
+                virtualColorDepthAdapter.reset(System.nanoTime())
+                return
+            }
+            // Renegotiate over the existing SSH tunnel without flashing a full reconnect.
+            triggerVirtualFormatSwitch(target)
+        } else {
+            rfb?.requestPixelFormat(mode.fixedFormat)
+            requestFullFrame()
+        }
+    }
+
     /** Incremented after every decoded frame so Canvas redraws. */
     var frameTick by mutableIntStateOf(0)
         private set
@@ -229,6 +607,8 @@ class SessionViewModel(
 
     var lastRemoteClipboard by mutableStateOf("")
         private set
+
+    private val clipboardState = ClipboardSyncState()
 
     var cursorX by mutableFloatStateOf(0f)
         private set
@@ -294,9 +674,14 @@ class SessionViewModel(
                 this@SessionViewModel.desktopName =
                     desktopName.ifBlank { profile.displayName }
                 if (!usesVirtualDisplay && remoteWidth == 0) updateDisplayedGeometry(width, height)
+                everConnected = true
+                reconnecting = false
+                reconnectAttempt = 0
                 phase = SessionPhase.CONNECTED
                 stage = "已连接"
+                onFirstConnected?.invoke()
                 startStats()
+                startRemoteClipboardPolling(connection)
             }
         }
 
@@ -321,9 +706,15 @@ class SessionViewModel(
             // Sample frame arrivals once per second: at 30 fps every frame would
             // flush the 200-entry ring and hide the input/SSH diagnostics.
             val now = System.nanoTime()
+            val bits = client.currentPixelFormat.bitsPerPixel
+            if (bits != activeColorBits) {
+                postForConnection(connection) { activeColorBits = bits }
+            }
             if (now - lastFrameDiagnosticNanos >= 1_000_000_000L) {
                 lastFrameDiagnosticNanos = now
-                recordDiagnostic("帧 ${dirty.width}×${dirty.height} active=${receiveNanos / 1_000_000}ms")
+                val kb = (client.lastFrameBytes + 512) / 1024
+                val enc = client.lastFrameEncoding.ifEmpty { "-" }
+                recordDiagnostic("帧 ${dirty.width}×${dirty.height} ${kb}KB $enc ${bits}bit active=${receiveNanos / 1_000_000}ms")
             }
             if (receiveNanos > 0) postForConnection(connection) { observeVirtualFrame(receivedAt, receiveNanos) }
             copyFrame(connection, dirty)
@@ -331,6 +722,20 @@ class SessionViewModel(
 
         override fun onClipboard(text: String) {
             postForConnection(connection) { handleRemoteClipboard(text) }
+        }
+
+        override fun onCursor(cursor: RemoteCursor) {
+            if (connection != connectionId) return
+            val graphic = if (cursor.width > 0 && cursor.height > 0 && cursor.argb.size >= cursor.width * cursor.height) {
+                val bmp = Bitmap.createBitmap(cursor.width, cursor.height, Bitmap.Config.ARGB_8888)
+                bmp.setPixels(cursor.argb, 0, cursor.width, 0, 0, cursor.width, cursor.height)
+                CursorGraphic(bmp, cursor.hotspotX, cursor.hotspotY, cursor.kind)
+            } else {
+                null
+            }
+            postForConnection(connection) {
+                remoteCursor = graphic
+            }
         }
 
         override fun onBell() {
@@ -346,96 +751,258 @@ class SessionViewModel(
 
     // --- Connection lifecycle ----------------------------------------------------
 
-    fun connect() {
+    fun connect(isAutoReconnect: Boolean = false) {
         if (job?.isActive == true) return
-        teardown()
+        reconnectJob?.cancel()
+        reconnectJob = null
+        if (isAutoReconnect) {
+            teardownForReconnect()
+        } else {
+            teardown()
+            phase = SessionPhase.CONNECTING
+            reconnecting = false
+            reconnectAttempt = 0
+        }
         val connection = connectionId
-        val newTransport = createTransport(profile, store, appContext.cacheDir)
-        transport = newTransport
-        phase = SessionPhase.CONNECTING
-        stage = if (profile.sshEnabled) "正在通过 SSH 建立隧道…" else "正在连接 ${profile.endpoint}…"
+        stage = when {
+            isAutoReconnect -> "正在自动重连（$reconnectAttempt/$maxReconnectAttempts）…"
+            profile.fallbackHost.isNotBlank() -> "正在优选可达地址…"
+            profile.sshEnabled -> "正在通过 SSH 建立隧道…"
+            else -> "正在连接 ${profile.endpoint}…"
+        }
         error = null
         authMethod = ""
         framesPerSecond = 0
         bytesPerSecond = 0
-        automaticResolutionIndex = -1
+        if (!isAutoReconnect) automaticResolutionIndex = -1
         lastFrameDiagnosticNanos = 0L
         resetResolutionSamples()
 
         job = scope.launch {
+            var activeTransport: RfbTransport? = null
             try {
                 withContext(Dispatchers.IO) {
-                    val newSocket = newTransport.open()
+                    val resolvedProfile = selectReachableProfile(profile)
                     if (connection != connectionId) throw CancellationException()
-                    newSocket.soTimeout = 20_000
-                    val counter = CountingInputStream(newSocket.getInputStream())
-                    postForConnection(connection) { stage = "正在协商屏幕共享协议…" }
-                    val newClient = RfbClient(
-                        rawInput = counter,
-                        rawOutput = newSocket.getOutputStream(),
-                        credentials = Credentials(
-                            username = profile.username,
-                            password = profile.password,
-                            authMode = profile.authMode,
-                            allowNone = profile.authMode == AuthMode.NONE,
-                        ),
-                        callbacks = callbacks(connection),
-                        options = RfbOptions(
-                            appleVirtualDisplay = profile.appleVirtualDisplay && profile.sshEnabled,
-                            viewOnly = viewOnly,
-                        ),
-                    )
-                    try {
-                        newClient.onDiagnostic = { message -> recordDiagnostic(message) }
-                        synchronized(connectionLock) {
-                            if (connection != connectionId) throw CancellationException()
-                            counting = counter
-                            rfb = newClient
-                        }
-                        if (usesVirtualDisplay) {
-                            val resources = appContext.resources
-                            val display = resources.configuration
-                            val density = resources.displayMetrics.density
-                            val window = IntSize(
-                                (display.screenWidthDp * density).roundToInt(),
-                                (display.screenHeightDp * density).roundToInt(),
-                            )
-                            virtualResolutions(window).lastOrNull()?.size?.let { size ->
-                                newClient.requestVirtualDisplaySize(size.width, size.height)
+                    if (resolvedProfile.host != profile.host) {
+                        recordDiagnostic("主地址不可达，自动切换备用地址 ${resolvedProfile.host}")
+                    }
+                    postForConnection(connection) {
+                        activeEndpoint = resolvedProfile.endpoint
+                        if (!isAutoReconnect) {
+                            stage = if (resolvedProfile.sshEnabled) {
+                                "正在通过 SSH 建立隧道…"
+                            } else {
+                                "正在连接 ${resolvedProfile.endpoint}…"
                             }
                         }
-                        try {
-                            newClient.connect()
-                        } catch (failure: EOFException) {
-                            throw RfbException("屏幕共享在握手时提前关闭。请检查 Mac 的屏幕共享和端口 ${profile.port}。", failure)
-                        } catch (failure: SocketTimeoutException) {
-                            throw RfbException("屏幕共享握手超时。请检查 Mac 的屏幕共享和端口 ${profile.port}。", failure)
+                    }
+                    val newTransport = createTransport(resolvedProfile, store, appContext.cacheDir)
+                    activeTransport = newTransport
+                    transport = newTransport
+
+                    val targetHost = if (resolvedProfile.sshEnabled) resolvedProfile.effectiveSshHost else resolvedProfile.host
+                    val lanHost = isLanHost(targetHost)
+                    sessionIsLanHost = lanHost
+                    var activeFormat = initialPixelFormatFor(qualityMode, lanHost)
+                    var activeVirtualDisplay = usesVirtualDisplay
+                    var fellBackFromVirtual = false
+                    var firstAttempt = true
+                    while (connection == connectionId) {
+                        postForConnection(connection) { activeColorBits = activeFormat.bitsPerPixel }
+                        val newSocket = if (firstAttempt) {
+                            newTransport.open()
+                        } else {
+                            newTransport.openAdditionalSocket()
                         }
-                        newSocket.soTimeout = 0
-                        newClient.loop()
-                    } finally {
-                        runCatching { newSocket.close() }
-                        runCatching { newClient.close() }
+                        if (connection != connectionId) {
+                            runCatching { newSocket.close() }
+                            throw CancellationException()
+                        }
+                        newSocket.soTimeout = 20_000
+                        val counter = CountingInputStream(newSocket.getInputStream())
+                        if (firstAttempt && !isAutoReconnect) {
+                            postForConnection(connection) { stage = "正在协商屏幕共享协议…" }
+                        }
+                        val newClient = RfbClient(
+                            rawInput = counter,
+                            rawOutput = newSocket.getOutputStream(),
+                            credentials = Credentials(
+                                username = resolvedProfile.username,
+                                password = resolvedProfile.password,
+                                authMode = resolvedProfile.authMode,
+                                allowNone = resolvedProfile.authMode == AuthMode.NONE,
+                            ),
+                            callbacks = callbacks(connection),
+                            options = RfbOptions(
+                                appleVirtualDisplay = activeVirtualDisplay,
+                                viewOnly = viewOnly,
+                                initialPixelFormat = activeFormat,
+                                adaptivePixelFormat = qualityMode == QualityMode.AUTO && !activeVirtualDisplay,
+                            ),
+                        )
+                        var modeSwitchTo: Boolean? = null
+                        var formatSwitchTo: RfbPixelFormat? = null
+                        try {
+                            newClient.onDiagnostic = { message -> recordDiagnostic(message) }
+                            synchronized(connectionLock) {
+                                if (connection != connectionId) throw CancellationException()
+                                activeSocket = newSocket
+                                counting = counter
+                                rfb = newClient
+                            }
+                            if (activeVirtualDisplay) {
+                                val desiredSize = lastRequestedVirtualSize ?: run {
+                                    val resources = appContext.resources
+                                    val display = resources.configuration
+                                    val density = resources.displayMetrics.density
+                                    val window = IntSize(
+                                        (display.screenWidthDp * density).roundToInt(),
+                                        (display.screenHeightDp * density).roundToInt(),
+                                    )
+                                    virtualResolutions(window, virtualHiDpi).lastOrNull()?.size
+                                }
+                                desiredSize?.let { size ->
+                                    lastRequestedVirtualSize = size
+                                    newClient.requestVirtualDisplaySize(size.width, size.height, virtualHiDpi)
+                                }
+                            }
+                            try {
+                                newClient.connect()
+                            } catch (unsupported: VirtualDisplayUnsupportedException) {
+                                if (activeVirtualDisplay && !fellBackFromVirtual && connection == connectionId) {
+                                    fellBackFromVirtual = true
+                                    modeSwitchTo = false
+                                    recordDiagnostic("虚拟屏不受支持（${unsupported.message}），自动回退保持 Mac 原屏")
+                                    postForConnection(connection) {
+                                        usesVirtualDisplay = false
+                                        remoteCursor = null
+                                        remoteWidth = 0
+                                        remoteHeight = 0
+                                        displayNotice = "当前主机不支持虚拟屏，已自动切换为保持 Mac 原屏"
+                                        stage = "正在切换为 Mac 原屏…"
+                                    }
+                                } else {
+                                    throw unsupported
+                                }
+                            } catch (failure: EOFException) {
+                                throw RfbException("屏幕共享在握手时提前关闭。请检查 Mac 的屏幕共享和端口 ${resolvedProfile.port}。", failure)
+                            } catch (failure: SocketTimeoutException) {
+                                throw RfbException("屏幕共享握手超时。请检查 Mac 的屏幕共享和端口 ${resolvedProfile.port}。", failure)
+                            }
+                            if (modeSwitchTo == null) {
+                                newSocket.soTimeout = 0
+                                renegotiatingVirtualFormat.set(false)
+                                if (!firstAttempt) {
+                                    postForConnection(connection) {
+                                        resetResolutionSamples()
+                                        startStats()
+                                    }
+                                }
+                                firstAttempt = false
+                                newClient.loop()
+                            }
+                        } catch (io: IOException) {
+                            val modeTarget = pendingDisplayModeSwitch.getAndSet(null)
+                            if (modeTarget != null && connection == connectionId) {
+                                modeSwitchTo = modeTarget
+                            } else {
+                                val switchTarget = pendingVirtualFormatSwitch.getAndSet(null)
+                                if (switchTarget != null && connection == connectionId) {
+                                    formatSwitchTo = switchTarget
+                                } else {
+                                    throw io
+                                }
+                            }
+                        } finally {
+                            synchronized(connectionLock) {
+                                if (activeSocket === newSocket) activeSocket = null
+                                if (rfb === newClient) rfb = null
+                            }
+                            runCatching { newSocket.close() }
+                            runCatching { newClient.close() }
+                        }
+                        val nextMode = modeSwitchTo ?: pendingDisplayModeSwitch.getAndSet(null)
+                        if (nextMode != null && connection == connectionId) {
+                            val leavingVirtual = activeVirtualDisplay && !nextMode
+                            activeVirtualDisplay = nextMode
+                            if (nextMode) fellBackFromVirtual = false
+                            firstAttempt = false
+                            // Wait after socket close so macOS screensharingd destroys GlassPort Virtual
+                            // Display and restores the Mac's native physical monitor resolution first.
+                            Thread.sleep(if (leavingVirtual) 1800 else 300)
+                            continue
+                        }
+                        val nextFormat = formatSwitchTo ?: pendingVirtualFormatSwitch.getAndSet(null)
+                        if (nextFormat != null && connection == connectionId) {
+                            activeFormat = nextFormat
+                            firstAttempt = false
+                            Thread.sleep(150)
+                            continue
+                        }
+                        break
                     }
                 }
-                fail(connection, "服务器关闭了屏幕共享连接，请重试。")
+                handleDisconnect(connection, null, "服务器关闭了屏幕共享连接，请重试。")
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
-                fail(connection, humanize(failure))
+                handleDisconnect(connection, failure, humanize(failure))
             } finally {
-                closeTransport(newTransport)
+                renegotiatingVirtualFormat.set(false)
+                pendingVirtualFormatSwitch.set(null)
+                pendingDisplayModeSwitch.set(null)
+                activeTransport?.let(::closeTransport)
             }
         }
     }
 
+    private fun handleDisconnect(connection: Int, failure: Exception?, message: String) {
+        postForConnection(connection) {
+            job?.cancel()
+            job = null
+            if (everConnected && isAutoReconnectable(failure) && reconnectAttempt < maxReconnectAttempts) {
+                val nextAttempt = reconnectAttempt + 1
+                reconnectAttempt = nextAttempt
+                reconnecting = true
+                error = null
+                stage = "连接中断，正在自动重连（$nextAttempt/$maxReconnectAttempts）…"
+                recordDiagnostic("自动重连计划 $nextAttempt/$maxReconnectAttempts: $message")
+                teardownForReconnect()
+                reconnectJob?.cancel()
+                reconnectJob = scope.launch {
+                    delay(reconnectDelayMillis(nextAttempt))
+                    if (phase != SessionPhase.CLOSED) connect(isAutoReconnect = true)
+                }
+                return@postForConnection
+            }
+            reconnecting = false
+            reconnectAttempt = 0
+            teardown()
+            phase = SessionPhase.ERROR
+            error = message
+            stage = ""
+        }
+    }
+
     fun retry() {
-        connect()
+        reconnectJob?.cancel()
+        reconnectJob = null
+        job?.cancel()
+        job = null
+        reconnectAttempt = 0
+        reconnecting = false
+        connect(isAutoReconnect = false)
     }
 
     fun disconnect() {
+        everConnected = false
+        reconnectJob?.cancel()
+        reconnectJob = null
         job?.cancel()
         job = null
+        reconnecting = false
+        reconnectAttempt = 0
         teardown()
         stopStats()
         phase = SessionPhase.CLOSED
@@ -443,8 +1010,13 @@ class SessionViewModel(
     }
 
     fun close() {
+        everConnected = false
+        reconnectJob?.cancel()
+        reconnectJob = null
         job?.cancel()
         job = null
+        reconnecting = false
+        reconnectAttempt = 0
         teardown()
         stopStats()
         mainHandler.removeCallbacksAndMessages(null)
@@ -452,16 +1024,55 @@ class SessionViewModel(
             clipboardManager?.removePrimaryClipChangedListener(clipboardListener)
         }
         inputExecutor.shutdownNow()
+        clipboardExecutor.shutdownNow()
         scope.cancel()
         phase = SessionPhase.CLOSED
     }
 
-    private fun teardown() {
+    /** Tears down only the broken socket/transport while keeping the last bitmap visible. */
+    private fun teardownForReconnect() {
+        pendingVirtualFormatSwitch.set(null)
+        pendingDisplayModeSwitch.set(null)
+        renegotiatingVirtualFormat.set(false)
         synchronized(connectionLock) {
             connectionId++
+            activeSocket = null
             rfb = null
             counting = null
         }
+        stopStats()
+        pendingText?.let { finishText(it, "连接已中断，草稿已保留，正在自动重连…") }
+        textFrameProbe.set(null)
+        transport?.let(::closeTransport)
+        transport = null
+        scrollAccumulator = 0f
+        heldMouseButtons = 0
+        isLeftDragging = false
+        clipboardState.clearPendingLocalWrite()
+        clipboardPollJob?.cancel()
+        clipboardPollJob = null
+        pendingRemotePullCallback?.invoke("会话已断开")
+        pendingRemotePullCallback = null
+        synchronized(motionLock) { pendingMotion = null }
+        if (!inputExecutor.isShutdown) {
+            inputExecutor.execute {
+                pressedKeys.clear()
+                modifierKeyCounts.clear()
+            }
+        }
+    }
+
+    private fun teardown() {
+        pendingVirtualFormatSwitch.set(null)
+        pendingDisplayModeSwitch.set(null)
+        renegotiatingVirtualFormat.set(false)
+        synchronized(connectionLock) {
+            connectionId++
+            activeSocket = null
+            rfb = null
+            counting = null
+        }
+        lastRequestedVirtualSize = null
         stopStats()
         pendingText?.let { finishText(it, "连接已断开，草稿已保留。重试前请检查远端输入。") }
         textFrameProbe.set(null)
@@ -469,6 +1080,13 @@ class SessionViewModel(
         transport?.let(::closeTransport)
         transport = null
         scrollAccumulator = 0f
+        heldMouseButtons = 0
+        isLeftDragging = false
+        clipboardState.clearPendingLocalWrite()
+        clipboardPollJob?.cancel()
+        clipboardPollJob = null
+        pendingRemotePullCallback?.invoke("会话已断开")
+        pendingRemotePullCallback = null
         synchronized(motionLock) { pendingMotion = null }
         synchronized(bitmapLock) {
             bitmap = null
@@ -484,6 +1102,7 @@ class SessionViewModel(
         }
         remoteWidth = 0
         remoteHeight = 0
+        remoteCursor = null
     }
 
     private fun closeTransport(active: RfbTransport) {
@@ -619,31 +1238,305 @@ class SessionViewModel(
         SessionWindowState.autoPip = enabled
     }
 
-    private fun onLocalClipboardChanged() {
-        if (!clipboardSync || viewOnly || phase != SessionPhase.CONNECTED) return
-        val clip = runCatching { clipboardManager?.primaryClip }.getOrNull() ?: return
-        if (clip.itemCount == 0) return
-        val text = runCatching { clip.getItemAt(0).coerceToText(appContext)?.toString() }
-            .getOrNull()
-            ?: return
-        if (text.isBlank() || text == lastRemoteClipboard) return
-        if (text.length > 256 * 1024) return
-        submitInput { it.sendClientCutText(text) }
+    private fun readLocalClipSnapshot(): LocalClipSnapshot? {
+        val clip = runCatching { clipboardManager?.primaryClip }.getOrNull() ?: return null
+        if (clip.itemCount == 0) return null
+        val text = runCatching { clip.getItemAt(0).coerceToText(appContext)?.toString() }.getOrNull()
+            ?: return null
+        val timestamp = runCatching { clip.description?.timestamp ?: 0L }.getOrDefault(0L)
+        return LocalClipSnapshot(text, timestamp)
     }
 
-    private fun handleRemoteClipboard(text: String) {
-        var value = text
-        if (value.length > 512 * 1024) value = value.take(512 * 1024)
-        lastRemoteClipboard = value
-        if (!clipboardSync || value.isEmpty()) return
-        if (value == runCatching { clipboardManager?.primaryClip }
-                ?.getOrNull()?.getItemAt(0)?.coerceToText(appContext)?.toString()
-        ) {
+    private fun onLocalClipboardChanged() {
+        syncLocalClipboard(force = false)
+    }
+
+    /**
+     * Called when the activity regains window focus (Android 10+ grants clipboard access here).
+     * First flushes any pending Mac→Phone write that couldn't commit while a dialog/sheet held focus,
+     * then checks whether the user actually copied new text on the phone.
+     */
+    fun onWindowFocusGained() {
+        if (!clipboardSync || phase != SessionPhase.CONNECTED) return
+        val pendingRemote = clipboardState.pendingLocalWrite
+        if (pendingRemote != null) {
+            writeToLocalClipboard(pendingRemote)
+        }
+        if (!viewOnly) {
+            syncLocalClipboard(force = false)
+        }
+    }
+
+    private fun writeToLocalClipboard(text: String) {
+        val before = readLocalClipSnapshot()
+        if (before?.text == text) {
+            clipboardState.confirmLocalWrite(before, text)
             return
         }
         runCatching {
-            clipboardManager?.setPrimaryClip(ClipData.newPlainText("Mac", value))
+            clipboardManager?.setPrimaryClip(ClipData.newPlainText("Mac", text))
         }
+        clipboardState.confirmLocalWrite(readLocalClipSnapshot(), text)
+    }
+
+    /**
+     * Reads Android's current clipboard (when window focus permits) and pushes it to the Mac
+     * only if the phone's clipboard actually changed since last observed (or [force] is true).
+     */
+    fun syncLocalClipboard(force: Boolean = false, onResult: ((String?) -> Unit)? = null) {
+        if ((!clipboardSync && !force) || viewOnly || phase != SessionPhase.CONNECTED) {
+            onResult?.invoke("当前无法同步剪贴板")
+            return
+        }
+        val snapshot = readLocalClipSnapshot()
+        if (snapshot == null || snapshot.text.isBlank()) {
+            onResult?.invoke("手机剪贴板为空，或系统尚未授予剪贴板焦点")
+            return
+        }
+        if (snapshot.text.length > 256 * 1024) {
+            onResult?.invoke("剪贴板内容过长（超过 256 KB）")
+            return
+        }
+        if (!clipboardState.shouldPushLocal(snapshot, force)) {
+            onResult?.invoke(null)
+            return
+        }
+        pushClipboardToMac(snapshot.text, sendCmdV = false, onResult = onResult)
+    }
+
+    /** Syncs the phone's current clipboard to the Mac and immediately sends ⌘V. */
+    fun pasteLocalClipboardToMac(onResult: (String?) -> Unit) {
+        if (viewOnly || phase != SessionPhase.CONNECTED) {
+            onResult("当前无法粘贴")
+            return
+        }
+        val snapshot = readLocalClipSnapshot()
+        if (snapshot == null || snapshot.text.isBlank()) {
+            onResult("手机剪贴板为空")
+            return
+        }
+        if (snapshot.text.length > 256 * 1024) {
+            onResult("剪贴板内容过长（超过 256 KB）")
+            return
+        }
+        clipboardState.shouldPushLocal(snapshot, force = true)
+        pushClipboardToMac(snapshot.text, sendCmdV = true, onResult = onResult)
+    }
+
+    /**
+     * One-tap paste for the keyboard dock: pushes newer phone clipboard text if changed,
+     * otherwise sends ⌘V directly so Mac-copied content is never overwritten.
+     */
+    fun pasteSmart() {
+        if (viewOnly || phase != SessionPhase.CONNECTED) return
+        if (clipboardSync) {
+            val snapshot = readLocalClipSnapshot()
+            if (snapshot != null && snapshot.text.isNotBlank() && snapshot.text.length <= 256 * 1024 &&
+                clipboardState.shouldPushLocal(snapshot, force = false)
+            ) {
+                pushClipboardToMac(snapshot.text, sendCmdV = true, onResult = null)
+                return
+            }
+        }
+        tapKey('v'.code, KeyModifiers(meta = true))
+    }
+
+    private fun pushClipboardToMac(
+        text: String,
+        sendCmdV: Boolean,
+        onResult: ((String?) -> Unit)?,
+    ) {
+        val client = rfb ?: run {
+            onResult?.invoke("会话尚未就绪")
+            return
+        }
+        val connection = connectionId
+        val ssh = transport as? SshTransport
+        val useSsh = ssh != null && client.isAppleServer &&
+            profile.chinesePasteChannel == ChinesePasteChannel.SSH
+        clipboardState.notePushedToRemote(text)
+        lastRemoteClipboard = text
+        if (useSsh) {
+            if (clipboardExecutor.isShutdown) {
+                onResult?.invoke("会话已断开")
+                return
+            }
+            clipboardExecutor.execute {
+                if (connection != connectionId || rfb !== client) {
+                    postForConnection(connection) { onResult?.invoke("会话已断开") }
+                    return@execute
+                }
+                val started = System.nanoTime()
+                var usedChannel = "SSH"
+                var failureMsg: String? = null
+                try {
+                    checkNotNull(ssh).copyTextToMac(text)
+                } catch (sshFailure: IOException) {
+                    recordDiagnostic("SSH 同步剪贴板失败，回退 RFB: ${sshFailure.message}")
+                    usedChannel = "RFB-fallback"
+                    try {
+                        client.sendClientCutText(text)
+                    } catch (rfbFailure: IOException) {
+                        failureMsg = rfbFailure.message ?: "剪贴板同步失败"
+                    }
+                }
+                val elapsedMs = (System.nanoTime() - started) / 1_000_000
+                recordDiagnostic("剪贴板同步 len=${text.length} channel=$usedChannel ${elapsedMs}ms ok=${failureMsg == null}")
+                if (failureMsg != null) {
+                    postForConnection(connection) { onResult?.invoke(failureMsg) }
+                    return@execute
+                }
+                if (sendCmdV) {
+                    enqueueInput(client) { active ->
+                        if (rfb === active) pressCombo(active, 'v'.code, KeyModifiers(meta = true))
+                        postForConnection(connection) { onResult?.invoke(null) }
+                    }
+                } else {
+                    postForConnection(connection) { onResult?.invoke(null) }
+                }
+            }
+            return
+        }
+
+        val queued = submitInput { active ->
+            val started = System.nanoTime()
+            active.sendClientCutText(text)
+            val elapsedMs = (System.nanoTime() - started) / 1_000_000
+            recordDiagnostic("剪贴板同步 len=${text.length} channel=RFB ${elapsedMs}ms ok=true")
+            if (sendCmdV) {
+                Thread.sleep(40)
+                if (rfb === active) pressCombo(active, 'v'.code, KeyModifiers(meta = true))
+            }
+            postForConnection(connection) { onResult?.invoke(null) }
+        }
+        if (!queued) {
+            onResult?.invoke("会话尚未就绪")
+        }
+    }
+
+    private fun startRemoteClipboardPolling(connection: Int) {
+        clipboardPollJob?.cancel()
+        clipboardPollJob = scope.launch {
+            while (connection == connectionId && phase == SessionPhase.CONNECTED) {
+                delay(1_500)
+                if (connection != connectionId || phase != SessionPhase.CONNECTED) break
+                if (!clipboardSync) continue
+                if (transport is SshTransport) {
+                    pullRemoteClipboard(force = false, silent = true)
+                }
+            }
+        }
+    }
+
+    /**
+     * Pulls the Mac's current plain-text clipboard onto the phone.
+     * - With SSH enabled: reads UTF-8 text via the persistent out-of-band `pbpaste` helper.
+     * - Direct Virtual Display without SSH: sends Apple `0x0b` fetch and parses `0x1f` reply.
+     */
+    fun pullRemoteClipboard(
+        force: Boolean = false,
+        silent: Boolean = false,
+        onResult: ((String?) -> Unit)? = null,
+    ) {
+        val client = rfb
+        if (client == null || phase != SessionPhase.CONNECTED) {
+            onResult?.invoke("会话尚未就绪")
+            return
+        }
+        val connection = connectionId
+        val ssh = transport as? SshTransport
+        if (ssh != null) {
+            if (clipboardExecutor.isShutdown) {
+                onResult?.invoke("会话已断开")
+                return
+            }
+            if (silent && !clipboardPollInFlight.compareAndSet(false, true)) return
+            if (!silent) clipboardPollInFlight.set(true)
+            clipboardExecutor.execute {
+                try {
+                    if (connection != connectionId || rfb !== client) {
+                        postForConnection(connection) { onResult?.invoke("会话已断开") }
+                        return@execute
+                    }
+                    val text = ssh.readTextFromMac()
+                    postForConnection(connection) {
+                        if (text.isEmpty()) {
+                            if (!silent) onResult?.invoke("Mac 剪贴板为空")
+                        } else {
+                            handleRemoteClipboard(text, force = force)
+                            onResult?.invoke(null)
+                        }
+                    }
+                } catch (failure: IOException) {
+                    if (!silent) {
+                        recordDiagnostic("获取 Mac 剪贴板失败: ${failure.message}")
+                        postForConnection(connection) {
+                            onResult?.invoke(failure.message ?: "获取 Mac 剪贴板失败")
+                        }
+                    }
+                } finally {
+                    clipboardPollInFlight.set(false)
+                }
+            }
+            return
+        }
+
+        if (usesVirtualDisplay) {
+            if (onResult != null) {
+                pendingRemotePullCallback = onResult
+                scope.launch {
+                    delay(2_500)
+                    if (pendingRemotePullCallback === onResult) {
+                        pendingRemotePullCallback = null
+                        onResult("Mac 未返回文本剪贴板（可能为空或非纯文本）")
+                    }
+                }
+            }
+            val queued = submitInput(allowViewOnly = true) { it.requestApplePasteboard() }
+            if (!queued && onResult != null) {
+                if (pendingRemotePullCallback === onResult) pendingRemotePullCallback = null
+                onResult("会话尚未就绪")
+            }
+            return
+        }
+
+        if (force) {
+            if (lastRemoteClipboard.isNotEmpty()) {
+                handleRemoteClipboard(lastRemoteClipboard, force = true)
+                onResult?.invoke(null)
+            } else {
+                onResult?.invoke("尚未收到 Mac 剪贴板内容（请在 Mac 上先复制文本）")
+            }
+        }
+    }
+
+    private fun scheduleRemoteClipboardPullAfterAction(delayMs: Long) {
+        if (!clipboardSync || phase != SessionPhase.CONNECTED) return
+        val connection = connectionId
+        scope.launch {
+            delay(delayMs)
+            if (connection == connectionId && phase == SessionPhase.CONNECTED && clipboardSync) {
+                pullRemoteClipboard(force = false, silent = true)
+            }
+        }
+    }
+
+    private fun handleRemoteClipboard(text: String, force: Boolean = false) {
+        var value = text
+        if (value.length > 512 * 1024) value = value.take(512 * 1024)
+        val pendingCallback = pendingRemotePullCallback.also { pendingRemotePullCallback = null }
+        if (value.isEmpty()) {
+            pendingCallback?.invoke("Mac 剪贴板为空")
+            return
+        }
+        if (!clipboardSync && !force && pendingCallback == null) return
+        val shouldWrite = clipboardState.onRemoteReceived(value, force = force || pendingCallback != null)
+        lastRemoteClipboard = value
+        if (shouldWrite) {
+            writeToLocalClipboard(value)
+            recordDiagnostic("收到 Mac 剪贴板 len=${value.length}")
+        }
+        pendingCallback?.invoke(null)
     }
 
     // --- Input -------------------------------------------------------------------
@@ -665,7 +1558,11 @@ class SessionViewModel(
             } catch (_: InterruptedException) {
                 Thread.currentThread().interrupt()
             } catch (failure: IOException) {
-                fail(connection, humanize(failure))
+                if (renegotiatingVirtualFormat.get() ||
+                    pendingVirtualFormatSwitch.get() != null ||
+                    pendingDisplayModeSwitch.get() != null
+                ) return@execute
+                handleDisconnect(connection, failure, humanize(failure))
             }
         }
     }
@@ -700,7 +1597,7 @@ class SessionViewModel(
         val scale = width / surfaceWidthPx * sensitivity
         cursorX = (cursorX + deltaX * scale).coerceIn(0f, (width - 1).toFloat())
         cursorY = (cursorY + deltaY * scale).coerceIn(0f, (height - 1).toFloat())
-        sendPointerAtCursor(0)
+        sendPointerAtCursor(heldMouseButtons)
     }
 
     fun setCursor(x: Float, y: Float, buttonMask: Int = 0) {
@@ -728,6 +1625,40 @@ class SessionViewModel(
         enqueueClick(button, moveFirst = false)
     }
 
+    fun pressMouseButton(buttonMask: Int) {
+        if (phase != SessionPhase.CONNECTED || viewOnly) return
+        noteMouseActionForClipboard(buttonMask)
+        heldMouseButtons = heldMouseButtons or buttonMask
+        isLeftDragging = (heldMouseButtons and 1) != 0
+        val x = cursorX.roundToInt()
+        val y = cursorY.roundToInt()
+        val mask = heldMouseButtons
+        val queued = submitInput { it.sendPointerEvent(x, y, mask) }
+        if (queued) lastPointerClick = PointerClick(x, y, buttonMask)
+    }
+
+    private fun noteMouseActionForClipboard(buttonMask: Int) {
+        val now = System.nanoTime()
+        if (buttonMask == 4) {
+            lastRightClickNanos = now
+        } else if (buttonMask == 1 && lastRightClickNanos != 0L && now - lastRightClickNanos <= 8_000_000_000L) {
+            lastRightClickNanos = 0L
+            // User likely clicked an item in the macOS context menu (e.g. Copy).
+            scheduleRemoteClipboardPullAfterAction(350)
+        }
+    }
+
+    fun releaseMouseButton(buttonMask: Int) {
+        val previous = heldMouseButtons
+        val next = previous and buttonMask.inv()
+        heldMouseButtons = next
+        isLeftDragging = (next and 1) != 0
+        if (previous == next || phase != SessionPhase.CONNECTED) return
+        val x = cursorX.roundToInt()
+        val y = cursorY.roundToInt()
+        submitInput(allowViewOnly = true) { it.sendPointerEvent(x, y, next) }
+    }
+
     fun clickAt(x: Float, y: Float, button: Int = 1) {
         if (phase != SessionPhase.CONNECTED || viewOnly) return
         cursorX = x.coerceIn(0f, (remoteWidth - 1).coerceAtLeast(1).toFloat())
@@ -736,12 +1667,12 @@ class SessionViewModel(
     }
 
     private fun enqueueClick(button: Int, moveFirst: Boolean) {
+        noteMouseActionForClipboard(button)
         val x = cursorX.roundToInt()
         val y = cursorY.roundToInt()
         val queued = submitInput { client ->
-            if (moveFirst) client.sendPointerEvent(x, y, 0)
-            client.sendPointerEvent(x, y, button)
-            Thread.sleep(24)
+            client.sendPointerDown(x, y, button, moveFirst)
+            Thread.sleep(8)
             client.sendPointerEvent(x, y, 0)
         }
         if (queued) lastPointerClick = PointerClick(x, y, button)
@@ -751,11 +1682,11 @@ class SessionViewModel(
         if (phase != SessionPhase.CONNECTED || viewOnly) return
         cursorX = x.coerceIn(0f, (remoteWidth - 1).coerceAtLeast(1).toFloat())
         cursorY = y.coerceIn(0f, (remoteHeight - 1).coerceAtLeast(1).toFloat())
+        if ((buttonMask and 1) != 0) isLeftDragging = true
         val px = cursorX.roundToInt()
         val py = cursorY.roundToInt()
         submitInput {
-            it.sendPointerEvent(px, py, 0)
-            it.sendPointerEvent(px, py, buttonMask)
+            it.sendPointerDown(px, py, buttonMask, moveFirst = true)
         }
     }
 
@@ -769,6 +1700,7 @@ class SessionViewModel(
     }
 
     fun pointerUp(x: Float, y: Float) {
+        isLeftDragging = false
         if (phase != SessionPhase.CONNECTED) return
         val px = x.coerceIn(0f, (remoteWidth - 1).coerceAtLeast(1).toFloat()).roundToInt()
         val py = y.coerceIn(0f, (remoteHeight - 1).coerceAtLeast(1).toFloat()).roundToInt()
@@ -780,32 +1712,32 @@ class SessionViewModel(
         if (phase != SessionPhase.CONNECTED || viewOnly) return
         scrollAccumulator += deltaY
         val threshold = 42f
-        var guard = 0
-        while (abs(scrollAccumulator) >= threshold && guard++ < 12) {
-            val up = scrollAccumulator > 0
+        var ticks = 0
+        val up = scrollAccumulator > 0
+        while (abs(scrollAccumulator) >= threshold && ticks < 6) {
+            if ((scrollAccumulator > 0) != up) break
             scrollAccumulator += if (up) -threshold else threshold
-            val mask = if (up) 8 else 16
-            val px = x.roundToInt().coerceAtLeast(0)
-            val py = y.roundToInt().coerceAtLeast(0)
-            submitInput { client ->
-                client.sendPointerEvent(px, py, mask)
-                Thread.sleep(16)
-                client.sendPointerEvent(px, py, 0)
-            }
+            ticks++
+        }
+        if (ticks == 0) return
+        val mask = if (up) 8 else 16
+        val px = x.roundToInt().coerceAtLeast(0)
+        val py = y.roundToInt().coerceAtLeast(0)
+        submitInput { client ->
+            client.sendScrollTicks(px, py, mask, ticks)
         }
     }
 
     fun tapKey(keysym: Int, modifiers: KeyModifiers = KeyModifiers()) {
         if (phase != SessionPhase.CONNECTED || viewOnly) return
         submitInput { client -> pressCombo(client, keysym, modifiers) }
+        if (modifiers.meta && (keysym == 'c'.code || keysym == 'C'.code || keysym == 'x'.code || keysym == 'X'.code)) {
+            scheduleRemoteClipboardPullAfterAction(280)
+        }
     }
 
     private fun pressCombo(client: RfbClient, keysym: Int, modifiers: KeyModifiers) {
-        val modifierKeysyms = X11Keys.modifierKeysyms(modifiers)
-        modifierKeysyms.forEach { client.sendKeyEvent(it, true) }
-        client.sendKeyEvent(keysym, true)
-        client.sendKeyEvent(keysym, false)
-        modifierKeysyms.asReversed().forEach { client.sendKeyEvent(it, false) }
+        client.sendKeyCombo(X11Keys.modifierKeysyms(modifiers), keysym)
     }
 
     fun requestFullFrame() {
@@ -836,14 +1768,12 @@ class SessionViewModel(
         }
         val useKeys = typeOnly || text.all { it in ' '..'~' || it == '\n' || it == '\t' || it == '\r' }
         val ssh = transport as? SshTransport
-        // Apple screen sharing defaults to the SSH clipboard; the RFB channel is
-        // the experimental path that pastes over the existing screen-sharing socket.
+        // Apple screen sharing defaults to SSH clipboard when SSH is active;
+        // when connected directly (e.g. Tailscale/LAN without SSH), automatically
+        // use Apple's in-band RFB pasteboard so Chinese & emoji input still works.
         val chineseViaSsh = !useKeys && client.isAppleServer &&
-            profile.chinesePasteChannel == ChinesePasteChannel.SSH
-        if (chineseViaSsh && ssh == null) {
-            onComplete("向这台 Mac 粘贴中文或表情需要启用 SSH 隧道，或在电脑设置中改用 RFB 剪贴板（实验）。")
-            return
-        }
+            profile.chinesePasteChannel == ChinesePasteChannel.SSH &&
+            ssh != null
         val channel = when {
             useKeys -> "keys"
             chineseViaSsh -> "SSH"
@@ -854,6 +1784,61 @@ class SessionViewModel(
         val connection = connectionId
         val queuedAt = System.nanoTime()
         recordDiagnostic("文本提交 len=${text.length} channel=$channel")
+        if (chineseViaSsh) {
+            if (clipboardExecutor.isShutdown) {
+                finishText(write, "会话已断开，草稿已保留。")
+                return
+            }
+            clipboardExecutor.execute {
+                if (connection != connectionId || rfb !== client) {
+                    postForConnection(connection) { finishText(write, "会话已断开，草稿已保留。") }
+                    return@execute
+                }
+                val started = System.nanoTime()
+                val sshStarted = System.nanoTime()
+                recordDiagnostic("SSH 剪贴板开始 len=${text.length}")
+                try {
+                    checkNotNull(ssh).copyTextToMac(text)
+                    recordDiagnostic("SSH 剪贴板完成 ${(System.nanoTime() - sshStarted) / 1_000_000}ms")
+                } catch (failure: IOException) {
+                    val elapsed = (System.nanoTime() - started) / 1_000_000
+                    recordDiagnostic(
+                        "SSH 剪贴板失败 ${(System.nanoTime() - sshStarted) / 1_000_000}ms: ${failure.message}",
+                    )
+                    val msg = "${failure.message ?: "主机剪贴板写入失败"}，草稿已保留。"
+                    Log.d("ScreenPortTiming", "text_queue_ms=${(started - queuedAt) / 1_000_000} text_write_ms=$elapsed ok=false")
+                    recordDiagnostic(
+                        "批量写入完成 len=${text.length} 排队=${(started - queuedAt) / 1_000_000}ms 写入=${elapsed}ms 结果=$msg",
+                    )
+                    postForConnection(connection) { finishText(write, msg) }
+                    return@execute
+                }
+                if (connection != connectionId || rfb !== client || inputExecutor.isShutdown) {
+                    postForConnection(connection) { finishText(write, "会话已断开，草稿已保留。") }
+                    return@execute
+                }
+                enqueueInput(client) { active ->
+                    var error: String? = null
+                    try {
+                        if (rfb !== active) throw EOFException()
+                        pressCombo(active, 'v'.code, KeyModifiers(meta = true))
+                        val writtenAt = System.nanoTime()
+                        if (connection == connectionId) textFrameProbe.set(TextFrameProbe(connection, writtenAt))
+                    } catch (failure: Exception) {
+                        error = "发送中断，草稿已保留。重试前请检查远端输入。"
+                        if (failure is IOException || failure is InterruptedException) throw failure
+                    } finally {
+                        val elapsed = (System.nanoTime() - started) / 1_000_000
+                        Log.d("ScreenPortTiming", "text_queue_ms=${(started - queuedAt) / 1_000_000} text_write_ms=$elapsed ok=${error == null}")
+                        recordDiagnostic(
+                            "批量写入完成 len=${text.length} 排队=${(started - queuedAt) / 1_000_000}ms 写入=${elapsed}ms 结果=${error ?: "ok"}",
+                        )
+                        postForConnection(connection) { finishText(write, error) }
+                    }
+                }
+            }
+            return
+        }
         if (!submitInput { active ->
             val started = System.nanoTime()
             var error: String? = null
@@ -861,33 +1846,18 @@ class SessionViewModel(
                 if (useKeys) {
                     writeTextKeys(active, text)
                 } else {
-                    if (chineseViaSsh) {
-                        val sshStarted = System.nanoTime()
-                        recordDiagnostic("SSH 剪贴板开始 len=${text.length}")
-                        try {
-                            checkNotNull(ssh).copyTextToMac(text)
-                            recordDiagnostic("SSH 剪贴板完成 ${(System.nanoTime() - sshStarted) / 1_000_000}ms")
-                        } catch (failure: IOException) {
-                            recordDiagnostic(
-                                "SSH 剪贴板失败 ${(System.nanoTime() - sshStarted) / 1_000_000}ms: ${failure.message}",
-                            )
-                            error = "${failure.message ?: "主机剪贴板写入失败"}，草稿已保留。"
-                            return@submitInput
-                        }
-                    } else {
-                        val rfbStarted = System.nanoTime()
-                        recordDiagnostic("RFB 剪贴板开始 len=${text.length}")
-                        try {
-                            active.sendClientCutText(text)
-                            Thread.sleep(180)
-                        } catch (failure: IOException) {
-                            recordDiagnostic(
-                                "RFB 剪贴板失败 ${(System.nanoTime() - rfbStarted) / 1_000_000}ms: ${failure.message}",
-                            )
-                            throw failure
-                        }
-                        recordDiagnostic("RFB 剪贴板完成 ${(System.nanoTime() - rfbStarted) / 1_000_000}ms")
+                    val rfbStarted = System.nanoTime()
+                    recordDiagnostic("RFB 剪贴板开始 len=${text.length}")
+                    try {
+                        active.sendClientCutText(text)
+                        Thread.sleep(40)
+                    } catch (failure: IOException) {
+                        recordDiagnostic(
+                            "RFB 剪贴板失败 ${(System.nanoTime() - rfbStarted) / 1_000_000}ms: ${failure.message}",
+                        )
+                        throw failure
                     }
+                    recordDiagnostic("RFB 剪贴板完成 ${(System.nanoTime() - rfbStarted) / 1_000_000}ms")
                     if (rfb !== active) throw EOFException()
                     pressCombo(active, 'v'.code, KeyModifiers(meta = true))
                 }
@@ -908,7 +1878,7 @@ class SessionViewModel(
     }
 
     private fun writeTextKeys(client: RfbClient, text: String) {
-        val keys = IntArray(if (client.isAppleServer) 1 else 64)
+        val keys = IntArray(if (client.isAppleServer) 8 else 64)
         var index = 0
         while (index < text.length) {
             if (rfb !== client) throw EOFException()
@@ -924,7 +1894,7 @@ class SessionViewModel(
             }
             client.sendKeyPresses(keys, count)
             recordDiagnostic("socket 按键 count=$count")
-            if (client.isAppleServer && index < text.length) Thread.sleep(8)
+            if (client.isAppleServer && index < text.length) Thread.sleep(4)
         }
     }
 

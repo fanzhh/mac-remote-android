@@ -30,14 +30,15 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Computer
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.FolderOpen
-import androidx.compose.material.icons.rounded.Info
-import androidx.compose.material.icons.rounded.Key
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Person
-import androidx.compose.material.icons.rounded.TextFields
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.AlertDialog
@@ -68,7 +69,6 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.fanzhh.screenport.data.HostProfile
-import com.fanzhh.screenport.data.ChinesePasteChannel
 import com.fanzhh.screenport.data.SshAuth
 import com.fanzhh.screenport.protocol.AuthMode
 
@@ -86,6 +86,7 @@ fun EditorScreen(
 
     var name by remember(initial?.id) { mutableStateOf(initial?.name.orEmpty()) }
     var host by remember(initial?.id) { mutableStateOf(initial?.host.orEmpty()) }
+    var fallbackHost by remember(initial?.id) { mutableStateOf(initial?.fallbackHost.orEmpty()) }
     var portText by remember(initial?.id) {
         mutableStateOf((initial?.port ?: 5900).toString())
     }
@@ -96,7 +97,9 @@ fun EditorScreen(
     var password by remember(initial?.id) { mutableStateOf(initial?.password.orEmpty()) }
     var showPassword by remember { mutableStateOf(false) }
 
-    var appleVirtualDisplay by remember(initial?.id) { mutableStateOf(initial?.appleVirtualDisplay ?: false) }
+    var appleVirtualDisplay by remember(initial?.id) {
+        mutableStateOf(initial?.appleVirtualDisplay ?: true)
+    }
     var sshEnabled by remember(initial?.id) { mutableStateOf(initial?.sshEnabled ?: false) }
     var sshHost by remember(initial?.id) { mutableStateOf(initial?.sshHost.orEmpty()) }
     var sshPortText by remember(initial?.id) {
@@ -111,11 +114,20 @@ fun EditorScreen(
     }
     var sshKey by remember(initial?.id) { mutableStateOf(initial?.sshKey.orEmpty()) }
     var showSshPassword by remember { mutableStateOf(false) }
-    var chinesePasteChannel by remember(initial?.id) {
-        mutableStateOf(initial?.chinesePasteChannel ?: ChinesePasteChannel.SSH)
-    }
 
     var viewOnly by remember(initial?.id) { mutableStateOf(initial?.viewOnly ?: false) }
+    var advancedExpanded by remember(initial?.id) {
+        mutableStateOf(
+            initial != null && (
+                initial.fallbackHost.isNotBlank() ||
+                    initial.port != 5900 ||
+                    initial.authMode == AuthMode.VNC_PASSWORD ||
+                    initial.authMode == AuthMode.NONE ||
+                    initial.sshEnabled ||
+                    initial.viewOnly
+                ),
+        )
+    }
     var error by remember { mutableStateOf<String?>(null) }
     var confirmDelete by remember { mutableStateOf(false) }
 
@@ -140,11 +152,13 @@ fun EditorScreen(
 
     fun save() {
         val hostValue = host.trim()
+        val fallbackHostValue = fallbackHost.trim()
         val portValue = portText.trim().ifEmpty { "5900" }.toIntOrNull()
         val sshPortValue = sshPortText.trim().ifEmpty { "22" }.toIntOrNull()
         error = when {
             hostValue.isBlank() -> "请填写 Mac 的地址"
             hostValue.contains(' ') -> "地址中不能包含空格"
+            fallbackHostValue.contains(' ') -> "备用地址中不能包含空格"
             portValue == null || portValue !in 1..65535 -> "屏幕共享端口无效"
             authMode == AuthMode.MAC_ACCOUNT && username.isBlank() -> "Mac 账户认证需要用户名"
             sshEnabled && sshUser.isBlank() -> "请填写 SSH 用户名"
@@ -157,25 +171,28 @@ fun EditorScreen(
             return
         }
 
+        val effectiveVirtualDisplay = appleVirtualDisplay &&
+            authMode != AuthMode.VNC_PASSWORD &&
+            authMode != AuthMode.NONE
         val base = initial ?: HostProfile()
         onSave(
             base.copy(
                 name = name.trim(),
                 host = hostValue,
+                fallbackHost = fallbackHostValue,
                 port = portValue ?: 5900,
                 username = username.trim(),
                 password = password,
                 authMode = authMode,
                 viewOnly = viewOnly,
                 sshEnabled = sshEnabled,
-                appleVirtualDisplay = sshEnabled && appleVirtualDisplay,
+                appleVirtualDisplay = effectiveVirtualDisplay,
                 sshHost = sshHost.trim(),
                 sshPort = sshPortValue ?: 22,
                 sshUser = sshUser.trim(),
                 sshAuth = sshAuth,
                 sshPassword = sshPassword,
                 sshKey = sshKey,
-                chinesePasteChannel = chinesePasteChannel,
             ).withDefaults(),
         )
     }
@@ -219,77 +236,30 @@ fun EditorScreen(
                     .padding(top = 10.dp, bottom = 28.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                SectionCard("这台 Mac", Icons.Rounded.Computer) {
+                SectionCard("连接信息", Icons.Rounded.Computer) {
                     ScreenPortField(
                         value = name,
                         onValueChange = { name = it },
                         label = "名称（可选）",
-                        placeholder = "如：客厅的 Mac mini",
+                        placeholder = "如：书房的 MacBook Pro",
                         modifier = Modifier.fillMaxWidth(),
                     )
                     Spacer(Modifier.height(10.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        ScreenPortField(
-                            value = host,
-                            onValueChange = { host = it },
-                            label = "地址",
-                            placeholder = "192.168.1.20 或 mac.local",
-                            modifier = Modifier.weight(1.6f),
-                        )
-                        ScreenPortField(
-                            value = portText,
-                            onValueChange = { portText = it.filter(Char::isDigit).take(5) },
-                            label = "端口",
-                            placeholder = "5900",
-                            modifier = Modifier.weight(0.8f),
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        )
-                    }
-                    Spacer(Modifier.height(7.dp))
-                    Text(
-                        "macOS 屏幕共享默认使用 5900 端口。局域网内可直接填写 Bonjour 名称，如「Alice 的 Mac mini.local」。",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = TextTertiary,
-                    )
-                }
-
-                SectionCard("登录认证", Icons.Rounded.Person) {
-                    Row(
-                        Modifier.horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(7.dp),
-                    ) {
-                        ChoiceChip("自动", authMode == AuthMode.AUTO) {
-                            authMode = AuthMode.AUTO
-                        }
-                        ChoiceChip("Mac 账户", authMode == AuthMode.MAC_ACCOUNT) {
-                            authMode = AuthMode.MAC_ACCOUNT
-                        }
-                        ChoiceChip("VNC 密码", authMode == AuthMode.VNC_PASSWORD) {
-                            authMode = AuthMode.VNC_PASSWORD
-                        }
-                        ChoiceChip("无认证", authMode == AuthMode.NONE) {
-                            authMode = AuthMode.NONE
-                        }
-                    }
-                    Spacer(Modifier.height(12.dp))
-                    Text(
-                        when (authMode) {
-                            AuthMode.AUTO -> "优先使用 Apple Remote Desktop 认证（系统登录账户）；服务器不支持时回退到 VNC 密码。"
-                            AuthMode.MAC_ACCOUNT -> "使用 Mac 的登录用户名与密码，握手为 DH + AES-128，不会明文发送密码。"
-                            AuthMode.VNC_PASSWORD -> "使用 macOS「屏幕共享 → 电脑设置」中配置的 VNC 密码。"
-                            AuthMode.NONE -> "仅适用于允许无认证的旧版服务器。macOS 默认不允许，因此通常无法使用。"
-                        },
-                        style = MaterialTheme.typography.labelSmall,
-                        color = TextTertiary,
+                    ScreenPortField(
+                        value = host,
+                        onValueChange = { host = it },
+                        label = "Mac 地址",
+                        placeholder = "192.168.1.20、mac.local 或 Tailscale IP",
+                        modifier = Modifier.fillMaxWidth(),
                     )
                     if (authMode != AuthMode.NONE) {
-                        Spacer(Modifier.height(12.dp))
+                        Spacer(Modifier.height(10.dp))
                         if (authMode != AuthMode.VNC_PASSWORD) {
                             ScreenPortField(
                                 value = username,
                                 onValueChange = { username = it },
                                 label = "Mac 用户名",
-                                placeholder = "macOS 登录名（短名称）",
+                                placeholder = "macOS 登录短名称",
                                 modifier = Modifier.fillMaxWidth(),
                                 trailingIcon = {
                                     Icon(Icons.Rounded.Person, null, tint = TextTertiary)
@@ -320,268 +290,295 @@ fun EditorScreen(
                         )
                         Spacer(Modifier.height(7.dp))
                         Text(
-                            "密码使用 Android Keystore AES-GCM 加密后保存在本机；也可留空，连接时再输入。",
+                            "凭据通过本机硬件密钥加密保存，不经过任何云端服务器。",
                             style = MaterialTheme.typography.labelSmall,
                             color = TextTertiary,
                         )
                     }
                 }
 
-                SectionCard("SSH 加密隧道", Icons.Rounded.Lock) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f)) {
-                            Text(
-                                "通过 SSH 连接",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = TextPrimary,
-                            )
-                            Text(
-                                "先登录 Mac 的 SSH，再把 5900 端口转发到本机。适合公网访问，也可替代 Tailscale。",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = TextTertiary,
-                            )
-                        }
-                        Spacer(Modifier.width(10.dp))
-                        Switch(
-                            checked = sshEnabled,
-                            onCheckedChange = {
-                                sshEnabled = it
-                                if (it && sshUser.isBlank()) {
-                                    sshUser = username.trim()
-                                }
-                            },
-                            colors = SwitchDefaults.colors(
-                                checkedThumbColor = OnAccent,
-                                checkedTrackColor = Success,
-                                uncheckedThumbColor = TextTertiary,
-                                uncheckedTrackColor = PanelSoft,
-                            ),
-                        )
-                    }
-
-                    if (sshEnabled) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text("Mac 虚拟显示器（实验）", modifier = Modifier.weight(1f))
-                            Switch(
-                                checked = appleVirtualDisplay,
-                                onCheckedChange = { appleVirtualDisplay = it },
-                            )
-                        }
-                        Spacer(Modifier.height(13.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            ScreenPortField(
-                                value = sshHost,
-                                onValueChange = { sshHost = it },
-                                label = "SSH 主机（可选）",
-                                placeholder = "默认为上面的地址",
-                                modifier = Modifier.weight(1.6f),
-                            )
-                            ScreenPortField(
-                                value = sshPortText,
-                                onValueChange = { sshPortText = it.filter(Char::isDigit).take(5) },
-                                label = "SSH 端口",
-                                placeholder = "22",
-                                modifier = Modifier.weight(0.8f),
-                                keyboardOptions = KeyboardOptions(
-                                    keyboardType = KeyboardType.Number,
-                                ),
-                            )
-                        }
-                        Spacer(Modifier.height(10.dp))
-                        ScreenPortField(
-                            value = sshUser,
-                            onValueChange = { sshUser = it },
-                            label = "SSH 用户名",
-                            placeholder = "Mac 登录名",
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                        Spacer(Modifier.height(12.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                            ChoiceChip("密码", sshAuth == SshAuth.PASSWORD) {
-                                sshAuth = SshAuth.PASSWORD
-                            }
-                            ChoiceChip("私钥", sshAuth == SshAuth.PRIVATE_KEY) {
-                                sshAuth = SshAuth.PRIVATE_KEY
-                            }
-                        }
-                        Spacer(Modifier.height(10.dp))
-                        if (sshAuth == SshAuth.PASSWORD) {
-                            ScreenPortField(
-                                value = sshPassword,
-                                onValueChange = { sshPassword = it },
-                                label = "SSH 密码",
-                                placeholder = "留空则连接时询问",
-                                modifier = Modifier.fillMaxWidth(),
-                                visualTransformation = if (showSshPassword) {
-                                    VisualTransformation.None
-                                } else {
-                                    PasswordVisualTransformation()
-                                },
-                                trailingIcon = {
-                                    IconButton(onClick = { showSshPassword = !showSshPassword }) {
-                                        Icon(
-                                            if (showSshPassword) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
-                                            contentDescription = null,
-                                            tint = TextTertiary,
-                                        )
-                                    }
-                                },
-                            )
+                SectionCard("显示模式", Icons.Rounded.Computer) {
+                    val vncOnly = authMode == AuthMode.VNC_PASSWORD || authMode == AuthMode.NONE
+                    DisplayModeOption(
+                        title = "适配手机比例（虚拟屏 · 推荐）",
+                        subtitle = if (vncOnly) {
+                            "需要 Mac 账户密码登录；当前使用 VNC 密码，已切为保持 Mac 原屏"
                         } else {
-                            ScreenPortField(
-                                value = sshKey,
-                                onValueChange = { sshKey = it },
-                                label = "SSH 私钥",
-                                placeholder = "-----BEGIN OPENSSH PRIVATE KEY-----",
-                                modifier = Modifier.fillMaxWidth(),
-                                singleLine = false,
-                                minLines = 3,
-                            )
-                            Spacer(Modifier.height(8.dp))
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                OutlinedButton(
-                                    onClick = { keyPicker.launch(arrayOf("*/*")) },
-                                    shape = RoundedCornerShape(12.dp),
-                                ) {
-                                    Icon(
-                                        Icons.Rounded.FolderOpen,
-                                        null,
-                                        modifier = Modifier.size(16.dp),
-                                    )
-                                    Spacer(Modifier.width(6.dp))
-                                    Text("导入私钥文件")
-                                }
-                                Spacer(Modifier.weight(1f))
-                                SmallPill(
-                                    if (sshKey.isBlank()) "未选择" else "已载入私钥",
-                                    color = if (sshKey.isBlank()) TextTertiary else Success,
-                                    background = SuccessSoft,
-                                )
-                            }
-                            Spacer(Modifier.height(10.dp))
-                            ScreenPortField(
-                                value = sshPassword,
-                                onValueChange = { sshPassword = it },
-                                label = "私钥口令（可选）",
-                                modifier = Modifier.fillMaxWidth(),
-                                visualTransformation = if (showSshPassword) {
-                                    VisualTransformation.None
-                                } else {
-                                    PasswordVisualTransformation()
-                                },
-                                trailingIcon = {
-                                    IconButton(onClick = { showSshPassword = !showSshPassword }) {
-                                        Icon(
-                                            if (showSshPassword) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
-                                            contentDescription = null,
-                                            tint = TextTertiary,
-                                        )
-                                    }
-                                },
-                            )
-                        }
-                        Spacer(Modifier.height(7.dp))
-                        Text(
-                            "SSH 主机密钥在首次连接时固定（TOFU）；密钥变化会拒绝连接。",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = TextTertiary,
-                        )
-                    }
-                }
-
-                SectionCard("中文输入通道", Icons.Rounded.TextFields) {
-                    Row(
-                        Modifier.horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(7.dp),
-                    ) {
-                        ChoiceChip(
-                            "SSH 剪贴板（默认）",
-                            chinesePasteChannel == ChinesePasteChannel.SSH,
-                        ) {
-                            chinesePasteChannel = ChinesePasteChannel.SSH
-                        }
-                        ChoiceChip(
-                            "RFB 剪贴板（实验）",
-                            chinesePasteChannel == ChinesePasteChannel.RFB,
-                        ) {
-                            chinesePasteChannel = ChinesePasteChannel.RFB
-                        }
-                    }
-                    Spacer(Modifier.height(9.dp))
-                    Text(
-                        when (chinesePasteChannel) {
-                            ChinesePasteChannel.SSH ->
-                                "中文与表情经 SSH 会话写入 Mac 剪贴板后按 ⌘V。稳定，但每次多一次 SSH 往返。"
-                            ChinesePasteChannel.RFB ->
-                                "直接在同一条屏幕共享连接里发送剪贴板文本再按 ⌘V，不经过 SSH。实验功能，需在真机确认 Mac 接受。"
+                            "连接时自动按手机比例匹配分辨率（支持 Retina 2x），断开后自动恢复 Mac 原分辨率"
                         },
-                        style = MaterialTheme.typography.labelSmall,
-                        color = TextTertiary,
+                        selected = appleVirtualDisplay && !vncOnly,
+                        enabled = !vncOnly,
+                        onClick = { appleVirtualDisplay = true },
                     )
-                }
-
-                SectionCard("会话选项", Icons.Rounded.Visibility) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f)) {
-                            Text(
-                                "观察模式",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = TextPrimary,
-                            )
-                            Text(
-                                "只看画面，不发送鼠标和键盘事件；仍可查看与缩放。",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = TextTertiary,
-                            )
-                        }
-                        Spacer(Modifier.width(10.dp))
-                        Switch(
-                            checked = viewOnly,
-                            onCheckedChange = { viewOnly = it },
-                            colors = SwitchDefaults.colors(
-                                checkedThumbColor = OnAccent,
-                                checkedTrackColor = Warning,
-                                uncheckedThumbColor = TextTertiary,
-                                uncheckedTrackColor = PanelSoft,
-                            ),
-                        )
-                    }
+                    Spacer(Modifier.height(8.dp))
+                    DisplayModeOption(
+                        title = "保持 Mac 原屏（物理屏）",
+                        subtitle = "不改动 Mac 显示器分辨率，按原样镜像查看与操作",
+                        selected = !appleVirtualDisplay || vncOnly,
+                        enabled = true,
+                        onClick = { appleVirtualDisplay = false },
+                    )
                 }
 
                 Column(
                     Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(16.dp))
+                        .clip(RoundedCornerShape(20.dp))
                         .background(Panel)
-                        .border(1.dp, PanelBorder, RoundedCornerShape(16.dp))
-                        .padding(14.dp),
+                        .border(1.dp, PanelBorder, RoundedCornerShape(20.dp)),
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .clickable { advancedExpanded = !advancedExpanded }
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box(
+                            Modifier
+                                .size(30.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(PanelSoft),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(Icons.Rounded.Tune, null, tint = TextSecondary, modifier = Modifier.size(16.dp))
+                        }
+                        Spacer(Modifier.width(9.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                "高级选项",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = TextPrimary,
+                            )
+                            Text(
+                                "备用地址、端口、VNC 密码、SSH 隧道、观察模式",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = TextTertiary,
+                            )
+                        }
                         Icon(
-                            Icons.Rounded.Info,
-                            null,
-                            tint = Warning,
-                            modifier = Modifier.size(17.dp),
-                        )
-                        Spacer(Modifier.width(7.dp))
-                        Text(
-                            "在 Mac 上准备",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = TextPrimary,
+                            if (advancedExpanded) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
+                            contentDescription = null,
+                            tint = TextTertiary,
                         )
                     }
-                    Spacer(Modifier.height(8.dp))
-                    Text(
-                        "系统设置 → 通用 → 共享 → 屏幕共享，添加你的用户并开启。\n" +
-                            "若要使用 SSH 隧道，还需在「远程登录」中启用 SSH。\n" +
-                            "建议为 Mac 设置固定 DHCP 地址，或在路由器中分配静态 IP。",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = TextTertiary,
-                        lineHeight = 18.sp,
-                    )
+
+                    if (advancedExpanded) {
+                        Column(
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                ScreenPortField(
+                                    value = fallbackHost,
+                                    onValueChange = { fallbackHost = it },
+                                    label = "备用地址（可选）",
+                                    placeholder = "如 Tailscale IP 100.x.y.z",
+                                    modifier = Modifier.weight(1.6f),
+                                )
+                                ScreenPortField(
+                                    value = portText,
+                                    onValueChange = { portText = it.filter(Char::isDigit).take(5) },
+                                    label = "端口",
+                                    placeholder = "5900",
+                                    modifier = Modifier.weight(0.8f),
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                )
+                            }
+
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text(
+                                    "登录方式",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = TextSecondary,
+                                )
+                                Row(
+                                    Modifier.horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                                ) {
+                                    ChoiceChip(
+                                        "Mac 账户（推荐）",
+                                        authMode == AuthMode.AUTO || authMode == AuthMode.MAC_ACCOUNT,
+                                    ) {
+                                        authMode = AuthMode.AUTO
+                                    }
+                                    ChoiceChip("VNC 密码", authMode == AuthMode.VNC_PASSWORD) {
+                                        authMode = AuthMode.VNC_PASSWORD
+                                        appleVirtualDisplay = false
+                                    }
+                                }
+                            }
+
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(
+                                        "通过 SSH 加密隧道连接",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = TextPrimary,
+                                    )
+                                    Text(
+                                        "公网裸连请开启；局域网或 Tailscale 下关闭可降低延迟",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = TextTertiary,
+                                    )
+                                }
+                                Spacer(Modifier.width(10.dp))
+                                Switch(
+                                    checked = sshEnabled,
+                                    onCheckedChange = {
+                                        sshEnabled = it
+                                        if (it && sshUser.isBlank()) {
+                                            sshUser = username.trim()
+                                        }
+                                    },
+                                    colors = SwitchDefaults.colors(
+                                        checkedThumbColor = OnAccent,
+                                        checkedTrackColor = Success,
+                                        uncheckedThumbColor = TextTertiary,
+                                        uncheckedTrackColor = PanelSoft,
+                                    ),
+                                )
+                            }
+
+                            if (sshEnabled) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    ScreenPortField(
+                                        value = sshHost,
+                                        onValueChange = { sshHost = it },
+                                        label = "SSH 主机（可选）",
+                                        placeholder = "默认同上",
+                                        modifier = Modifier.weight(1.6f),
+                                    )
+                                    ScreenPortField(
+                                        value = sshPortText,
+                                        onValueChange = { sshPortText = it.filter(Char::isDigit).take(5) },
+                                        label = "SSH 端口",
+                                        placeholder = "22",
+                                        modifier = Modifier.weight(0.8f),
+                                        keyboardOptions = KeyboardOptions(
+                                            keyboardType = KeyboardType.Number,
+                                        ),
+                                    )
+                                }
+                                ScreenPortField(
+                                    value = sshUser,
+                                    onValueChange = { sshUser = it },
+                                    label = "SSH 用户名",
+                                    placeholder = "Mac 登录名",
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                                Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                                    ChoiceChip("密码", sshAuth == SshAuth.PASSWORD) {
+                                        sshAuth = SshAuth.PASSWORD
+                                    }
+                                    ChoiceChip("私钥", sshAuth == SshAuth.PRIVATE_KEY) {
+                                        sshAuth = SshAuth.PRIVATE_KEY
+                                    }
+                                }
+                                if (sshAuth == SshAuth.PASSWORD) {
+                                    ScreenPortField(
+                                        value = sshPassword,
+                                        onValueChange = { sshPassword = it },
+                                        label = "SSH 密码",
+                                        placeholder = "留空则连接时询问",
+                                        modifier = Modifier.fillMaxWidth(),
+                                        visualTransformation = if (showSshPassword) {
+                                            VisualTransformation.None
+                                        } else {
+                                            PasswordVisualTransformation()
+                                        },
+                                        trailingIcon = {
+                                            IconButton(onClick = { showSshPassword = !showSshPassword }) {
+                                                Icon(
+                                                    if (showSshPassword) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                                    contentDescription = null,
+                                                    tint = TextTertiary,
+                                                )
+                                            }
+                                        },
+                                    )
+                                } else {
+                                    ScreenPortField(
+                                        value = sshKey,
+                                        onValueChange = { sshKey = it },
+                                        label = "SSH 私钥",
+                                        placeholder = "-----BEGIN OPENSSH PRIVATE KEY-----",
+                                        modifier = Modifier.fillMaxWidth(),
+                                        singleLine = false,
+                                        minLines = 3,
+                                    )
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        OutlinedButton(
+                                            onClick = { keyPicker.launch(arrayOf("*/*")) },
+                                            shape = RoundedCornerShape(12.dp),
+                                        ) {
+                                            Icon(
+                                                Icons.Rounded.FolderOpen,
+                                                null,
+                                                modifier = Modifier.size(16.dp),
+                                            )
+                                            Spacer(Modifier.width(6.dp))
+                                            Text("导入私钥文件")
+                                        }
+                                        Spacer(Modifier.weight(1f))
+                                        SmallPill(
+                                            if (sshKey.isBlank()) "未选择" else "已载入私钥",
+                                            color = if (sshKey.isBlank()) TextTertiary else Success,
+                                            background = SuccessSoft,
+                                        )
+                                    }
+                                    ScreenPortField(
+                                        value = sshPassword,
+                                        onValueChange = { sshPassword = it },
+                                        label = "私钥口令（可选）",
+                                        modifier = Modifier.fillMaxWidth(),
+                                        visualTransformation = if (showSshPassword) {
+                                            VisualTransformation.None
+                                        } else {
+                                            PasswordVisualTransformation()
+                                        },
+                                        trailingIcon = {
+                                            IconButton(onClick = { showSshPassword = !showSshPassword }) {
+                                                Icon(
+                                                    if (showSshPassword) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                                    contentDescription = null,
+                                                    tint = TextTertiary,
+                                                )
+                                            }
+                                        },
+                                    )
+                                }
+                            }
+
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(
+                                        "观察模式",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = TextPrimary,
+                                    )
+                                    Text(
+                                        "只看画面，不发送鼠标和键盘操作",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = TextTertiary,
+                                    )
+                                }
+                                Spacer(Modifier.width(10.dp))
+                                Switch(
+                                    checked = viewOnly,
+                                    onCheckedChange = { viewOnly = it },
+                                    colors = SwitchDefaults.colors(
+                                        checkedThumbColor = OnAccent,
+                                        checkedTrackColor = Warning,
+                                        uncheckedThumbColor = TextTertiary,
+                                        uncheckedTrackColor = PanelSoft,
+                                    ),
+                                )
+                            }
+                        }
+                    }
                 }
 
                 if (error != null) {
@@ -685,6 +682,49 @@ private fun SectionCard(
         }
         Spacer(Modifier.height(13.dp))
         content()
+    }
+}
+
+@Composable
+private fun DisplayModeOption(
+    title: String,
+    subtitle: String,
+    selected: Boolean,
+    enabled: Boolean,
+    onClick: () -> Unit,
+) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(if (selected) AccentSoft else PanelSoft)
+            .border(
+                1.dp,
+                if (selected) Accent else PanelBorder,
+                RoundedCornerShape(14.dp),
+            )
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = 13.dp, vertical = 11.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(
+                title,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                color = if (enabled) TextPrimary else TextTertiary,
+            )
+            Spacer(Modifier.height(2.dp))
+            Text(
+                subtitle,
+                style = MaterialTheme.typography.labelSmall,
+                color = TextTertiary,
+            )
+        }
+        if (selected) {
+            Spacer(Modifier.width(8.dp))
+            Icon(Icons.Rounded.Check, contentDescription = null, tint = Accent, modifier = Modifier.size(18.dp))
+        }
     }
 }
 

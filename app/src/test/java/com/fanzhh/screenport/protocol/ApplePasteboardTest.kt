@@ -29,4 +29,12 @@ class ApplePasteboardTest {
             assertEquals(0, data.available())
         }
     }
+
+    @Test
+    fun parsesUtf8TextBackFromApplePasteboardArchive() {
+        val text = "来自 Mac 的中文剪贴板\n第二行 ✨"
+        val packet = applePasteboardMessage(text)
+        val compressed = packet.copyOfRange(16, packet.size)
+        assertEquals(text, parseApplePasteboardArchive(compressed))
+    }
 }

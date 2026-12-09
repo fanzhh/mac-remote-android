@@ -12,9 +12,12 @@ internal fun DataOutputStream.writeAppleDisplayConfiguration(
     height: Int,
     dynamic: Boolean,
     minimumMaximumHeight: Int = 2160,
+    hiDpi: Boolean = false,
 ) {
+    val logicalWidth = if (!dynamic || hiDpi) (width / 2).coerceAtLeast(1) else width
+    val logicalHeight = if (!dynamic || hiDpi) (height / 2).coerceAtLeast(1) else height
     val modes = listOf(
-        intArrayOf(width, height, if (dynamic) width else width / 2, if (dynamic) height else height / 2),
+        intArrayOf(width, height, logicalWidth, logicalHeight),
         intArrayOf(2880, 1800, 1440, 900),
         intArrayOf(3840, 2160, 1920, 1080),
         intArrayOf(2880, 1620, 1440, 810),
@@ -30,7 +33,7 @@ internal fun DataOutputStream.writeAppleDisplayConfiguration(
     writeShort(1)
     writeInt(0)
     writeShort(descriptorLength)
-    write("ScreenPort Virtual Display".toByteArray(Charsets.US_ASCII).copyOf(120))
+    write("GlassPort Virtual Display".toByteArray(Charsets.US_ASCII).copyOf(120))
     writeInt(if (dynamic) 1 else 0)
     writeInt(0)
     writeFloat(maximumWidth * (25.4f / 264))

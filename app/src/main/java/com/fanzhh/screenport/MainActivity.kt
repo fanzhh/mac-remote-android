@@ -30,6 +30,13 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) {
+            SessionWindowState.windowFocusCount++
+        }
+    }
+
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
         if (SessionWindowState.active &&

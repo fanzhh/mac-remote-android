@@ -13,6 +13,7 @@ import java.io.DataOutputStream
 import java.math.BigInteger
 import java.net.ServerSocket
 import java.net.Socket
+import java.nio.ByteBuffer
 import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.concurrent.atomic.AtomicReference
@@ -351,6 +352,244 @@ class RfbClientTest {
         }
 
         failure.get()?.let { throw AssertionError(it) }
+    }
+
+    @Test
+    fun rgb565RawFrameAndBatchedInputWireSequence() {
+        val failure = AtomicReference<Throwable?>(null)
+        val serverSocket = ServerSocket(0, 1, java.net.InetAddress.getLoopbackAddress())
+        val receivedPointers = mutableListOf<Triple<Int, Int, Int>>()
+        val receivedKeys = mutableListOf<Pair<Boolean, Int>>()
+
+        val serverThread = Thread {
+            try {
+                serverSocket.use { server ->
+                    server.accept().use { socket ->
+                        socket.soTimeout = 8000
+                        val input = DataInputStream(BufferedInputStream(socket.getInputStream()))
+                        val output = DataOutputStream(BufferedOutputStream(socket.getOutputStream()))
+
+                        output.write("RFB 003.008\n".toByteArray())
+                        output.flush()
+                        input.readFully(ByteArray(12))
+                        output.writeByte(1); output.writeByte(1); output.flush()
+                        assertEquals(1, input.readUnsignedByte())
+                        output.writeInt(0); output.flush()
+                        assertEquals(1, input.readUnsignedByte())
+
+                        output.writeShort(10); output.writeShort(10)
+                        output.write(ByteArray(16))
+                        output.writeInt(0); output.flush()
+
+                        // Verify SetPixelFormat announces 16-bit RGB565.
+                        assertEquals(0, input.readUnsignedByte())
+                        input.skipBytes(3)
+                        assertEquals(16, input.readUnsignedByte()) // bpp
+                        assertEquals(16, input.readUnsignedByte()) // depth
+                        assertEquals(0, input.readUnsignedByte())  // little endian
+                        assertEquals(1, input.readUnsignedByte())  // true colour
+                        assertEquals(31, input.readUnsignedShort())
+                        assertEquals(63, input.readUnsignedShort())
+                        assertEquals(31, input.readUnsignedShort())
+                        assertEquals(11, input.readUnsignedByte())
+                        assertEquals(5, input.readUnsignedByte())
+                        assertEquals(0, input.readUnsignedByte())
+                        input.skipBytes(3)
+
+                        readUntilUpdateRequest(input)
+
+                        // Send a 2x1 Raw 16-bit RGB565 update: red (0xF800) + blue (0x001F).
+                        output.writeByte(0); output.writeByte(0); output.writeShort(1)
+                        output.writeShort(0); output.writeShort(0); output.writeShort(2); output.writeShort(1)
+                        output.writeInt(0)
+                        output.writeByte(0x00); output.writeByte(0xF8)
+                        output.writeByte(0x1F); output.writeByte(0x00)
+                        output.flush()
+
+                        // Read batched pointer down + scroll ticks + key combo.
+                        while (receivedKeys.size < 4 || receivedPointers.size < 6) {
+                            when (val type = input.readUnsignedByte()) {
+                                3 -> input.skipBytes(9)
+                                4 -> {
+                                    val down = input.readUnsignedByte() != 0
+                                    input.skipBytes(2)
+                                    val key = input.readInt()
+                                    receivedKeys += down to key
+                                }
+                                5 -> {
+                                    val mask = input.readUnsignedByte()
+                                    val px = input.readUnsignedShort()
+                                    val py = input.readUnsignedShort()
+                                    receivedPointers += Triple(mask, px, py)
+                                }
+                                else -> throw AssertionError("unexpected client message $type")
+                            }
+                        }
+                    }
+                }
+            } catch (t: Throwable) {
+                failure.set(t)
+            }
+        }
+        serverThread.isDaemon = true
+        serverThread.start()
+
+        val socket = Socket("127.0.0.1", serverSocket.localPort)
+        socket.soTimeout = 8000
+        val callbacks = RecordingCallbacks()
+        val client = RfbClient(
+            socket.getInputStream(),
+            socket.getOutputStream(),
+            Credentials(authMode = AuthMode.NONE),
+            callbacks,
+            RfbOptions(initialPixelFormat = RfbPixelFormat.RGB565_16),
+        )
+        try {
+            client.connect()
+            client.sendPointerDown(4, 5, 1, moveFirst = true)
+            client.sendScrollTicks(4, 5, 8, 2)
+            client.sendKeyCombo(listOf(X11Keys.META_L), 'v'.code)
+            runCatching { client.loop() }
+            assertEquals(0xFFFF0000.toInt(), client.pixelAt(0, 0))
+            assertEquals(0xFF0000FF.toInt(), client.pixelAt(1, 0))
+        } finally {
+            client.close()
+            serverThread.join(8000)
+        }
+
+        failure.get()?.let { throw AssertionError(it) }
+        assertEquals(
+            listOf(
+                Triple(0, 4, 5),
+                Triple(1, 4, 5),
+                Triple(8, 4, 5),
+                Triple(0, 4, 5),
+                Triple(8, 4, 5),
+                Triple(0, 4, 5),
+            ),
+            receivedPointers,
+        )
+        assertEquals(
+            listOf(
+                true to X11Keys.META_L,
+                true to 'v'.code,
+                false to 'v'.code,
+                false to X11Keys.META_L,
+            ),
+            receivedKeys,
+        )
+    }
+
+    @Test
+    fun adaptiveStandardRfbStepsDownTo16BitAfterSlowFrame() {
+        val failure = AtomicReference<Throwable?>(null)
+        val serverSocket = ServerSocket(0, 1, java.net.InetAddress.getLoopbackAddress())
+        val negotiatedBpps = mutableListOf<Int>()
+
+        val serverThread = Thread {
+            try {
+                serverSocket.use { server ->
+                    server.accept().use { socket ->
+                        socket.soTimeout = 8000
+                        val input = DataInputStream(BufferedInputStream(socket.getInputStream()))
+                        val output = DataOutputStream(BufferedOutputStream(socket.getOutputStream()))
+
+                        output.write("RFB 003.008\n".toByteArray())
+                        output.flush()
+                        input.readFully(ByteArray(12))
+                        output.writeByte(1); output.writeByte(1); output.flush()
+                        assertEquals(1, input.readUnsignedByte())
+                        output.writeInt(0); output.flush()
+                        assertEquals(1, input.readUnsignedByte())
+
+                        output.writeShort(4); output.writeShort(4)
+                        output.write(ByteArray(16))
+                        output.writeInt(0); output.flush()
+
+                        // Initial SetPixelFormat (32-bit) + SetEncodings + UpdateRequest.
+                        assertEquals(0, input.readUnsignedByte())
+                        input.skipBytes(3)
+                        negotiatedBpps += input.readUnsignedByte()
+                        input.skipBytes(15)
+                        readUntilUpdateRequest(input)
+
+                        // Stream a full 4x4 Raw 32-bit frame slowly (>500ms) to trigger step-down.
+                        output.writeByte(0); output.writeByte(0); output.writeShort(1)
+                        output.writeShort(0); output.writeShort(0); output.writeShort(4); output.writeShort(4)
+                        output.writeInt(0)
+                        output.flush()
+                        Thread.sleep(560)
+                        output.write(ByteArray(4 * 4 * 4))
+                        output.flush()
+
+                        // Next message before the incremental UpdateRequest must be SetPixelFormat(16-bit).
+                        assertEquals(0, input.readUnsignedByte())
+                        input.skipBytes(3)
+                        negotiatedBpps += input.readUnsignedByte()
+                        input.skipBytes(15)
+                        assertEquals(3, input.readUnsignedByte())
+                        assertEquals(1, input.readUnsignedByte()) // incremental
+                        input.skipBytes(8)
+
+                        // Send a 16-bit Raw frame to prove the client immediately decodes in 16-bit.
+                        output.writeByte(0); output.writeByte(0); output.writeShort(1)
+                        output.writeShort(0); output.writeShort(0); output.writeShort(1); output.writeShort(1)
+                        output.writeInt(0)
+                        output.writeByte(0xE0); output.writeByte(0x07) // green
+                        output.flush()
+                        Thread.sleep(100)
+                    }
+                }
+            } catch (t: Throwable) {
+                failure.set(t)
+            }
+        }
+        serverThread.isDaemon = true
+        serverThread.start()
+
+        val socket = Socket("127.0.0.1", serverSocket.localPort)
+        socket.soTimeout = 8000
+        val client = RfbClient(
+            socket.getInputStream(),
+            socket.getOutputStream(),
+            Credentials(authMode = AuthMode.NONE),
+            RecordingCallbacks(),
+            RfbOptions(initialPixelFormat = RfbPixelFormat.TRUE_COLOR_32, adaptivePixelFormat = true),
+        )
+        try {
+            client.connect()
+            runCatching { client.loop() }
+            assertEquals(RfbPixelFormat.RGB565_16, client.currentPixelFormat)
+            assertEquals(0xFF00FF00.toInt(), client.pixelAt(0, 0))
+        } finally {
+            client.close()
+            serverThread.join(8000)
+        }
+
+        failure.get()?.let { throw AssertionError(it) }
+        assertEquals(listOf(32, 16), negotiatedBpps)
+    }
+
+    @Test
+    fun appleDisplayConfigurationWritesLogicalHalfSizeForDynamicHiDpi() {
+        val hiDpiOut = ByteArrayOutputStream()
+        DataOutputStream(hiDpiOut).writeAppleDisplayConfiguration(1600, 3556, dynamic = true, hiDpi = true)
+        val hiDpiBytes = ByteBuffer.wrap(hiDpiOut.toByteArray())
+        assertEquals(APPLE_DISPLAY_CONFIGURATION, hiDpiBytes.get(0).toInt() and 0xff)
+        val payloadOffset = 4 // type(1) + pad(1) + length(2)
+        assertEquals(1, hiDpiBytes.getInt(payloadOffset + 130)) // dynamic flag
+        assertEquals(1600, hiDpiBytes.getInt(payloadOffset + 164)) // backing width
+        assertEquals(3556, hiDpiBytes.getInt(payloadOffset + 168)) // backing height
+        assertEquals(800, hiDpiBytes.getInt(payloadOffset + 172)) // logical width (2x HiDPI)
+        assertEquals(1778, hiDpiBytes.getInt(payloadOffset + 176)) // logical height (2x HiDPI)
+
+        val standardOut = ByteArrayOutputStream()
+        DataOutputStream(standardOut).writeAppleDisplayConfiguration(800, 1778, dynamic = true, hiDpi = false)
+        val standardBytes = ByteBuffer.wrap(standardOut.toByteArray())
+        assertEquals(800, standardBytes.getInt(payloadOffset + 164))
+        assertEquals(1778, standardBytes.getInt(payloadOffset + 168))
+        assertEquals(800, standardBytes.getInt(payloadOffset + 172))
+        assertEquals(1778, standardBytes.getInt(payloadOffset + 176))
     }
 
     private fun readUntilUpdateRequest(input: DataInputStream) {

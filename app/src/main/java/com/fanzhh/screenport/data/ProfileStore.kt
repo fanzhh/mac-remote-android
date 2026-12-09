@@ -2,6 +2,7 @@ package com.fanzhh.screenport.data
 
 import android.content.Context
 import com.fanzhh.screenport.protocol.AuthMode
+import com.fanzhh.screenport.ui.QualityMode
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -45,7 +46,14 @@ class ProfileStore(context: Context) {
         val hosts = all.filterNot { it.id == id }
         if (target != null && target.sshEnabled) {
             // Allow a re-added host to re-pin its key (e.g. after a clean macOS install).
-            prefs.edit().remove(hostKeyName(target.sshHost, target.sshPort)).apply()
+            prefs.edit()
+                .remove(hostKeyName(target.effectiveSshHost, target.sshPort))
+                .apply {
+                    if (target.fallbackHost.isNotBlank()) {
+                        remove(hostKeyName(target.fallbackHost, target.sshPort))
+                    }
+                }
+                .apply()
         }
         saveHosts(hosts)
         hosts
@@ -56,6 +64,7 @@ class ProfileStore(context: Context) {
             clipboardSync = prefs.getBoolean(KEY_CLIPBOARD, true),
             pictureInPicture = prefs.getBoolean(KEY_PIP, true),
             keepScreenOn = prefs.getBoolean(KEY_KEEP_AWAKE, true),
+            autoKeyboardOnText = prefs.getBoolean(KEY_AUTO_KEYBOARD, true),
         )
     }
 
@@ -64,6 +73,7 @@ class ProfileStore(context: Context) {
             .putBoolean(KEY_CLIPBOARD, settings.clipboardSync)
             .putBoolean(KEY_PIP, settings.pictureInPicture)
             .putBoolean(KEY_KEEP_AWAKE, settings.keepScreenOn)
+            .putBoolean(KEY_AUTO_KEYBOARD, settings.autoKeyboardOnText)
             .apply()
     }
 
@@ -83,6 +93,7 @@ class ProfileStore(context: Context) {
         put("id", host.id)
         put("name", host.name)
         put("host", host.host)
+        put("fallbackHost", host.fallbackHost)
         put("port", host.port)
         put("username", host.username)
         put("password", vault.encrypt(host.password))
@@ -91,6 +102,11 @@ class ProfileStore(context: Context) {
         put("sshEnabled", host.sshEnabled)
         put("appleVirtualDisplay", host.appleVirtualDisplay)
         put("chinesePasteChannel", host.chinesePasteChannel.name)
+        put("preferredMode", host.preferredMode.name)
+        put("preferredQuality", host.preferredQuality.name)
+        put("preferredResolution", host.preferredResolution ?: "")
+        put("preferredVirtualHiDpi", host.preferredVirtualHiDpi)
+        put("preferredZoom", host.preferredZoom.toDouble())
         put("sshHost", host.sshHost)
         put("sshPort", host.sshPort)
         put("sshUser", host.sshUser)
@@ -107,10 +123,21 @@ class ProfileStore(context: Context) {
         val chinesePasteChannel = runCatching {
             ChinesePasteChannel.valueOf(obj.optString("chinesePasteChannel", "SSH"))
         }.getOrDefault(ChinesePasteChannel.SSH)
+        val preferredMode = runCatching {
+            SessionMode.valueOf(obj.optString("preferredMode", SessionMode.TOUCHPAD.name))
+        }.getOrDefault(SessionMode.TOUCHPAD)
+        val preferredQuality = when (val raw = obj.optString("preferredQuality", QualityMode.AUTO.name)) {
+            "FAST" -> QualityMode.BALANCED
+            else -> runCatching { QualityMode.valueOf(raw) }.getOrDefault(QualityMode.AUTO)
+        }
+        val preferredResolution = obj.optString("preferredResolution", "").ifBlank { null }
+        val preferredVirtualHiDpi = obj.optBoolean("preferredVirtualHiDpi", false)
+        val preferredZoom = obj.optDouble("preferredZoom", 1.0).toFloat().coerceIn(1.0f, 3.0f)
         return HostProfile(
             id = obj.optString("id").ifBlank { java.util.UUID.randomUUID().toString() },
             name = obj.optString("name"),
             host = obj.optString("host"),
+            fallbackHost = obj.optString("fallbackHost"),
             port = obj.optInt("port", 5900),
             username = obj.optString("username"),
             password = vault.decrypt(obj.optString("password")),
@@ -119,6 +146,11 @@ class ProfileStore(context: Context) {
             sshEnabled = obj.optBoolean("sshEnabled", false),
             appleVirtualDisplay = obj.optBoolean("appleVirtualDisplay", false),
             chinesePasteChannel = chinesePasteChannel,
+            preferredMode = preferredMode,
+            preferredQuality = preferredQuality,
+            preferredResolution = preferredResolution,
+            preferredVirtualHiDpi = preferredVirtualHiDpi,
+            preferredZoom = preferredZoom,
             sshHost = obj.optString("sshHost"),
             sshPort = obj.optInt("sshPort", 22),
             sshUser = obj.optString("sshUser"),
@@ -133,5 +165,6 @@ class ProfileStore(context: Context) {
         private const val KEY_CLIPBOARD = "clipboard_sync"
         private const val KEY_PIP = "picture_in_picture"
         private const val KEY_KEEP_AWAKE = "keep_screen_on"
+        private const val KEY_AUTO_KEYBOARD = "auto_keyboard_on_text"
     }
 }

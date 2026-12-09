@@ -18,7 +18,7 @@ import time
 import xml.etree.ElementTree as ET
 
 
-PACKAGE = "com.fanzhh.screenport"
+PACKAGE = "com.fanzhh.glassport"
 ADB = Path(os.environ.get("ANDROID_HOME", Path.home() / "Library/Android/sdk")) / "platform-tools/adb"
 SERIAL = sys.argv[1] if len(sys.argv) == 2 else ""
 if not re.fullmatch(r"emulator-\d+", SERIAL):
@@ -256,7 +256,7 @@ def await_text_frame():
 def verify_viewport_pan(pointer_events):
     tap("展开控制栏")
     tap("指针控制")
-    tap("直接操作模式")
+    assert wait_find("触控板模式", 3) is not None, "Expected touchpad mode to be active by default"
     tap("缩放")
     for _ in range(6):
         tap("放大")

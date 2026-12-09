@@ -1,12 +1,20 @@
 package com.fanzhh.screenport.protocol
 
+import java.util.Arrays
+
 /**
  * Decoder for a ZRLE compressed rectangle body (already inflated).
  *
- * Each tile is at most 64x64. Pixels are the negotiated 32bpp/-24 depth
- * little-endian format, so a CPIXEL is the least significant three bytes.
+ * Each tile is at most 64x64. CPIXEL width follows RFC 6143 §7.7.6:
+ *  - 32bpp / depth 24 little-endian: 3 bytes (B, G, R)
+ *  - 16bpp RGB565 little-endian: 2 bytes
+ *  - 8bpp RGB332: 1 byte
  */
-class ZrleDecoder(private val data: ByteArray) {
+class ZrleDecoder(
+    private val data: ByteArray,
+    private val length: Int = data.size,
+    private val pixelFormat: RfbPixelFormat = RfbPixelFormat.TRUE_COLOR_32,
+) {
     private var pos = 0
 
     fun decodeInto(
@@ -28,7 +36,7 @@ class ZrleDecoder(private val data: ByteArray) {
             }
             ty += 64
         }
-        if (pos != data.size) {
+        if (pos != length) {
             // Extra bytes are harmless in theory, but a mismatch almost always
             // means a decoder bug. Keep the decoded pixels and do not fail the
             // session over it.
@@ -79,13 +87,14 @@ class ZrleDecoder(private val data: ByteArray) {
         for (row in 0 until h) {
             val rowStart = pos
             need(rowBytes)
+            val rowBase = (y + row) * fbWidth + x
             for (col in 0 until w) {
                 val bit = col * bitsPerIndex
                 val shift = 8 - bitsPerIndex - (bit and 7)
                 val byte = data[rowStart + (bit ushr 3)].toInt() and 0xFF
                 val index = (byte ushr shift) and mask
                 if (index >= palette.size) throw RfbException("ZRLE：调色板索引越界")
-                fb[(y + row) * fbWidth + x + col] = palette[index]
+                fb[rowBase + col] = palette[index]
             }
             pos = rowStart + rowBytes
         }
@@ -153,29 +162,45 @@ class ZrleDecoder(private val data: ByteArray) {
         length: Int,
         color: Int,
     ) {
-        for (i in 0 until length) {
-            val index = start + i
-            val row = index / w
-            val col = index % w
+        var remaining = length
+        var row = start / w
+        var col = start - row * w
+        while (remaining > 0) {
             if (row >= h) throw RfbException("ZRLE：游程越界")
-            fb[(y + row) * fbWidth + x + col] = color
+            val span = minOf(remaining, w - col)
+            val base = (y + row) * fbWidth + x + col
+            Arrays.fill(fb, base, base + span, color)
+            remaining -= span
+            row++
+            col = 0
         }
     }
 
     private fun fillRect(fb: IntArray, fbWidth: Int, x: Int, y: Int, w: Int, h: Int, color: Int) {
         for (row in 0 until h) {
             val base = (y + row) * fbWidth + x
-            java.util.Arrays.fill(fb, base, base + w, color)
+            Arrays.fill(fb, base, base + w, color)
         }
     }
 
-    /** 32bpp true colour, depth 24, little endian: 3 byte CPIXEL. */
-    private fun cpixel(): Int {
-        need(3)
-        val b0 = data[pos++].toInt() and 0xFF
-        val b1 = data[pos++].toInt() and 0xFF
-        val b2 = data[pos++].toInt() and 0xFF
-        return 0xFF000000.toInt() or (b2 shl 16) or (b1 shl 8) or b0
+    private fun cpixel(): Int = when (pixelFormat) {
+        RfbPixelFormat.TRUE_COLOR_32 -> {
+            need(3)
+            val b0 = data[pos++].toInt() and 0xFF
+            val b1 = data[pos++].toInt() and 0xFF
+            val b2 = data[pos++].toInt() and 0xFF
+            0xFF000000.toInt() or (b2 shl 16) or (b1 shl 8) or b0
+        }
+        RfbPixelFormat.RGB565_16 -> {
+            need(2)
+            val lo = data[pos++].toInt() and 0xFF
+            val hi = data[pos++].toInt() and 0xFF
+            RGB565_TO_ARGB[lo or (hi shl 8)]
+        }
+        RfbPixelFormat.RGB332_8 -> {
+            need(1)
+            RGB332_TO_ARGB[data[pos++].toInt() and 0xFF]
+        }
     }
 
     private fun u8(): Int {
@@ -184,6 +209,28 @@ class ZrleDecoder(private val data: ByteArray) {
     }
 
     private fun need(n: Int) {
-        if (pos + n > data.size) throw RfbException("ZRLE：数据不完整")
+        if (pos + n > length) throw RfbException("ZRLE：数据不完整")
+    }
+
+    companion object {
+        internal val RGB565_TO_ARGB: IntArray = IntArray(65536) { v ->
+            val r5 = (v ushr 11) and 0x1F
+            val g6 = (v ushr 5) and 0x3F
+            val b5 = v and 0x1F
+            val r = (r5 shl 3) or (r5 ushr 2)
+            val g = (g6 shl 2) or (g6 ushr 4)
+            val b = (b5 shl 3) or (b5 ushr 2)
+            0xFF000000.toInt() or (r shl 16) or (g shl 8) or b
+        }
+
+        internal val RGB332_TO_ARGB: IntArray = IntArray(256) { v ->
+            val r3 = (v ushr 5) and 0x07
+            val g3 = (v ushr 2) and 0x07
+            val b2 = v and 0x03
+            val r = (r3 * 255 + 3) / 7
+            val g = (g3 * 255 + 3) / 7
+            val b = b2 * 85
+            0xFF000000.toInt() or (r shl 16) or (g shl 8) or b
+        }
     }
 }

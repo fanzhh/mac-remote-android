@@ -9,8 +9,14 @@ local.properties
 *.aab
 *.jks
 *.keystore
+*.ed25519
+keystore.properties
+signing.properties
+license-keys/
 .env
 .DS_Store
 captures/
 *.hprof
 .alma-snapshots
+.wrangler/
+.vscode/

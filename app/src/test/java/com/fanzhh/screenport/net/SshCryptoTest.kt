@@ -36,4 +36,16 @@ class SshCryptoTest {
             SecurityUtils.setSecurityProvider(previousSshProvider)
         }
     }
+
+    @Test
+    fun sshConfigPrefersHardwareAcceleratedAesBeforeChaCha20() {
+        val names = createSshConfig().cipherFactories.map { it.name }
+        val aesGcm = names.indexOf("aes128-gcm@openssh.com")
+        val aesCtr = names.indexOf("aes128-ctr")
+        val chacha = names.indexOf("chacha20-poly1305@openssh.com")
+        assertTrue("aes128-gcm should be present", aesGcm >= 0)
+        assertTrue("aes128-ctr should be present", aesCtr >= 0)
+        assertTrue("aes128-gcm should precede pure-Java chacha20", aesGcm < chacha)
+        assertTrue("aes128-ctr should precede pure-Java chacha20", aesCtr < chacha)
+    }
 }

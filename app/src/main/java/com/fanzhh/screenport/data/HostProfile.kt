@@ -1,6 +1,7 @@
 package com.fanzhh.screenport.data
 
 import com.fanzhh.screenport.protocol.AuthMode
+import com.fanzhh.screenport.ui.QualityMode
 import java.util.UUID
 
 enum class SshAuth { PASSWORD, PRIVATE_KEY }
@@ -14,6 +15,8 @@ data class HostProfile(
     val id: String = UUID.randomUUID().toString(),
     val name: String = "",
     val host: String = "",
+    /** Optional fallback address (e.g. Tailscale IP) used when [host] is unreachable. */
+    val fallbackHost: String = "",
     val port: Int = 5900,
     /** macOS account short name, used by Apple (ARD) authentication. */
     val username: String = "",
@@ -28,16 +31,32 @@ data class HostProfile(
     val sshAuth: SshAuth = SshAuth.PASSWORD,
     val sshPassword: String = "",
     val sshKey: String = "",
-    val appleVirtualDisplay: Boolean = false,
+    val appleVirtualDisplay: Boolean = true,
     val chinesePasteChannel: ChinesePasteChannel = ChinesePasteChannel.SSH,
+    val preferredMode: SessionMode = SessionMode.TOUCHPAD,
+    val preferredQuality: QualityMode = QualityMode.AUTO,
+    val preferredResolution: String? = null,
+    val preferredVirtualHiDpi: Boolean = false,
+    val preferredZoom: Float = 1.0f,
 ) {
     val displayName: String get() = name.ifBlank { host.ifBlank { "未命名电脑" } }
 
     val endpoint: String get() = if (port == 5900) host else "$host:$port"
 
+    val endpointSummary: String
+        get() = if (fallbackHost.isBlank()) endpoint else "$endpoint · 备用 $fallbackHost"
+
     val effectiveSshHost: String get() = sshHost.ifBlank { host }
 
     val sshEndpoint: String get() = if (sshPort == 22) effectiveSshHost else "$effectiveSshHost:$sshPort"
+
+    /** Returns a copy targeting [selectedHost] for both RFB and (when blank) SSH. */
+    fun targetingHost(selectedHost: String): HostProfile {
+        val target = selectedHost.trim()
+        if (target.isBlank() || target == host) return this
+        val updatedSshHost = if (sshHost.isBlank() || sshHost == host) target else sshHost
+        return copy(host = target, sshHost = updatedSshHost)
+    }
 
     /** True when a credential has to be collected before connecting. */
     fun needsCredentials(): Boolean {
@@ -52,6 +71,7 @@ data class HostProfile(
     fun withDefaults(): HostProfile = copy(
         sshHost = sshHost.trim(),
         host = host.trim(),
+        fallbackHost = fallbackHost.trim(),
         name = name.trim(),
         username = username.trim(),
         sshUser = sshUser.trim(),
@@ -62,4 +82,5 @@ data class AppSettings(
     val clipboardSync: Boolean = true,
     val pictureInPicture: Boolean = true,
     val keepScreenOn: Boolean = true,
+    val autoKeyboardOnText: Boolean = true,
 )

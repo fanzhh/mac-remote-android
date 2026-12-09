@@ -1,9 +1,15 @@
-# ScreenPort
+<p align="center">
+  <img src="assets/glassport-icon-512.png" alt="GlassPort" width="112" />
+</p>
 
-ScreenPort 是一个面向 Android 手机 / 平板的 macOS 远程桌面客户端：通过 macOS 自带的“屏幕共享”连接家中的 Mac，支持 Apple 账户认证、SSH 隧道、触控板 / 直接点按、外接键盘、剪贴板同步与画中画。
+# GlassPort
 
-- 应用包名：`com.fanzhh.screenport`
-- 版本：1.0.7（versionCode 8）
+GlassPort 是一个面向 Android 手机 / 平板的 macOS 远程桌面客户端：通过 macOS 自带的“屏幕共享”连接家中的 Mac，无需在 Mac 安装第三方服务端，支持 Apple 账户认证、独立虚拟显示器与 Retina HiDPI 2x、触控板与底部左右键、免 SSH 直连（Tailscale/局域网）与 SSH 隧道、外接键盘、剪贴板同步与画中画。
+
+- 应用包名：`com.fanzhh.glassport`
+- 版本：0.1.0（versionCode 1，变更见 [CHANGELOG.md](CHANGELOG.md)）
+- 作者：fanzhh@gmail.com
+- 授权：14 天全功能免费试用（首次成功连接 Mac 后起算）+ 一次性永久买断（无订阅、无广告、离线激活）
 - 最低系统：Android 8.0（API 26），目标 API 35
 - 技术栈：Kotlin + Jetpack Compose（Material 3）+ 自研 RFB 客户端 + sshj
 
@@ -48,11 +54,11 @@ ScreenPort 是一个面向 Android 手机 / 平板的 macOS 远程桌面客户�
 
 ### 直接安装
 
-```bash
-adb install -r app/build/outputs/apk/debug/app-debug.apk
-```
+前往 [Releases](../../releases) 下载最新签名 APK 安装，或使用 ADB：
 
-或在手机上允许“安装未知来源应用”后点击 APK 安装。当前交付的是 debug 签名包，适合自用测试；上架或长期分发请自行配置 release 签名。
+```bash
+adb install -r app/build/outputs/apk/release/app-release.apk
+```
 
 ### 从源码构建
 
@@ -66,11 +72,27 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 # 在项目根目录创建 local.properties，指向本机 SDK
 echo "sdk.dir=/path/to/Android/Sdk" > local.properties
 
-./gradlew :app:assembleDebug
 ./gradlew :app:testDebugUnitTest
+./gradlew :app:assembleDebug
+./gradlew :app:assembleRelease
 ```
 
-产物：`app/build/outputs/apk/debug/app-debug.apk`。
+### Release 正式签名配置
+
+在项目根目录创建 `keystore.properties`（已被 `.gitignore` 忽略，切勿提交到仓库）：
+
+```properties
+storeFile=/absolute/path/to/glassport-release.jks
+storePassword=your_store_password
+keyAlias=glassport
+keyPassword=your_key_password
+```
+
+也可通过环境变量 `GLASSPORT_KEYSTORE_PATH`、`GLASSPORT_KEYSTORE_PASSWORD`、`GLASSPORT_KEY_ALIAS`、`GLASSPORT_KEY_PASSWORD` 传入（GitHub Actions 自动发布支持在仓库 Secrets 中配置 `GLASSPORT_KEYSTORE_BASE64` 及上述三个密码/别名）。
+
+产物：
+- Release（R8 压缩优化）：`app/build/outputs/apk/release/app-release.apk`
+- Debug：`app/build/outputs/apk/debug/app-debug.apk`
 
 ## 使用
 
@@ -82,14 +104,14 @@ echo "sdk.dir=/path/to/Android/Sdk" > local.properties
    - **VNC 密码**：仅密码；
    - **无认证**：服务器允许时。
 4. 需要跨公网或不受信任网络时，打开 **SSH 隧道**，填写 SSH 主机 / 端口 / 用户，并选择密码或私钥（支持从文件导入）。
-5. 连接后默认直接点按。展开右侧控制栏，可切换触控板、观察模式、缩放、刷新或画中画。
-6. 先点选 Mac 上的编辑区，再从右侧控制栏打开系统键盘。输入法确认的文本会直接送入 Mac 当前焦点；键盘上方出现控制键吸附条（Esc/Tab/方向/⌫/⏎ 与 ⌃⌥⌘⇧），可随时收起。默认即时发送，点“暂存”可先编辑整段草稿，再点“发送”。键盘弹出时，远程画面保持原比例平移，把最后一次点按的位置放到可视区中央；收起键盘后恢复。断线或发送失败时草稿会保留，重连后可继续编辑或发送。中文与表情默认经 SSH 剪贴板通道发送，也可在电脑配置的“中文输入通道”中改用 RFB 剪贴板（实验）。
+5. 连接后默认进入**触控板模式**，底部常驻半透明**鼠标左键 / 右键**（支持点按与按住拖拽），右侧常驻**系统键盘**按钮。展开右侧控制栏，可切换直接操作、观察模式、缩放、刷新或画中画。
+6. 先移动光标或点选 Mac 上的编辑区，再点击右侧常驻的系统键盘图标打开输入法。输入法确认的文本会直接送入 Mac 当前焦点；键盘上方出现控制键吸附条（Esc/Tab/方向/⌫/⏎ 与 ⌃⌥⌘⇧），可随时收起。空草稿状态下直接按输入法退格/回车也可透传至 Mac。默认即时发送，点“暂存”可先编辑整段草稿，再点“发送”。键盘弹出时，远程画面保持原比例平移，把最后一次点按的位置放到可视区中央；收起键盘后恢复。断线或发送失败时草稿会保留，重连后可继续编辑或发送。中文与表情默认经独立带外 SSH 剪贴板通道发送，也可在电脑配置的“中文输入通道”中改用 RFB 剪贴板（实验）。
 
 ### 手机显示与连接速率
 
 远程画面会等比适配手机窗口。屏幕上的接收速率显示会话正在接收的数据量，静止画面下可能接近零。标准屏幕共享沿用 Mac 帧缓冲尺寸，手机端缩放只影响显示。
 
-**Mac 虚拟显示器（实验）**可单独调整远程会话的渲染尺寸，Mac 实体屏幕保留当前显示模式。使用 Mac 登录账户连接，在电脑配置中启用 SSH 隧道和虚拟显示器。默认从 33.3% 档起步，并根据活跃画面在 100%、75%、50%、33.3% 等比档位间调整。可从会话菜单选择固定档位或恢复自动。协议尺寸范围为 800 × 600 至 3840 × 3840，触及边界时按比例取可用尺寸并合并重合档位；手机小屏可能因 800 宽下限使最低档大于 33.3%。实际尺寸以 Mac 的协商结果为准。
+**Mac 虚拟显示器（实验）**可单独调整远程会话的渲染尺寸与 Retina HiDPI 2x 清晰度，Mac 实体屏幕保留当前显示模式。使用 Mac 登录账户连接即可在电脑配置中独立开启虚拟显示器：局域网或 Tailscale（已 WireGuard 加密）下可关闭 SSH 免双重加密直连以进一步降低延迟；公网裸连请同时开启 SSH 隧道。默认从最低带宽档起步，并根据活跃画面在多档间动态调整，也支持在「显示与清晰度」弹窗中切换 **Retina HiDPI 2x** 与 **默认阅读放大倍率（1.0x / 1.6x / 2.0x）** 以改善直板手机文字密集问题。实际尺寸以 Mac 的协商结果为准。
 
 ### 网络与多地址
 
@@ -156,4 +178,4 @@ app/src/main/java/com/fanzhh/screenport/
 
 ## 许可
 
-本项目为个人远程访问自用实现。macOS、Apple Remote Desktop 为 Apple Inc. 的商标。
+Copyright © 2026 fanzhh（`fanzhh@gmail.com`）。保留所有权利，详见 [LICENSE](LICENSE)。macOS、Apple Remote Desktop 为 Apple Inc. 的商标。

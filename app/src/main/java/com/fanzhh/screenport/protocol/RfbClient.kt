@@ -2,7 +2,6 @@ package com.fanzhh.screenport.protocol
 
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
-import java.io.ByteArrayOutputStream
 import java.io.Closeable
 import java.io.DataInputStream
 import java.io.DataOutputStream
@@ -43,9 +42,26 @@ class RfbClient(
     private var virtualLayoutReceived = false
     private var displayResizeInProgress = false
     private var fullFramePending = false
+    private data class VirtualDisplaySpec(val width: Int, val height: Int, val hiDpi: Boolean)
+
     private var ardKeyboardCipher: Cipher? = null
-    private var requestedDisplaySize: Pair<Int, Int>? = null
-    private var lastRequestedDisplaySize: Pair<Int, Int>? = null
+    private var lastArdKeyTimestamp = 0L
+    private var requestedDisplaySpec: VirtualDisplaySpec? = null
+    private var lastRequestedDisplaySpec: VirtualDisplaySpec? = null
+
+    @Volatile
+    var currentPixelFormat: RfbPixelFormat = options.initialPixelFormat
+        private set
+
+    @Volatile
+    private var requestedPixelFormat: RfbPixelFormat? = null
+
+    @Volatile
+    private var lastInteractionNanos = 0L
+
+    private var nextPixelFormatChangeNanos = 0L
+    private var fastFormatFrames = 0
+    private var slowFormatFrames = 0
 
     @Volatile
     private var closed = false
@@ -84,12 +100,16 @@ class RfbClient(
         private set
     internal var activeFrameReceiveNanos = 0L
         private set
+    internal var lastFrameBytes = 0L
+        private set
+    internal var lastFrameEncoding = ""
+        private set
     private var lastArmDiagnosticNanos = 0L
 
     private var inflater: Inflater? = null
     private var scratchBytes = ByteArray(0)
     private var scratchInts = IntArray(0)
-    private var scratchInflated = ByteArray(64 * 1024)
+    private var scratchDecoded = ByteArray(128 * 1024)
 
     // ---------------------------------------------------------------------
     // Handshake
@@ -98,8 +118,11 @@ class RfbClient(
     fun connect() {
         val serverMinor = readServerVersion()
         isAppleServer = serverMinor == 889
+        if (isAppleServer && currentPixelFormat == RfbPixelFormat.RGB332_8) {
+            currentPixelFormat = RfbPixelFormat.RGB565_16
+        }
         if (options.appleVirtualDisplay && serverMinor != 889) {
-            throw RfbException("Mac 未提供 Apple RFB 003.889，无法使用实验虚拟显示器")
+            throw VirtualDisplayUnsupportedException("Mac 未提供 Apple RFB 003.889，无法使用虚拟显示器")
         }
         val minor = when {
             options.appleVirtualDisplay -> 889
@@ -119,7 +142,7 @@ class RfbClient(
             writeMessage {
                 writeAppleDisplayConfiguration(
                     3840, 2160, dynamic = false,
-                    minimumMaximumHeight = requestedDisplaySize?.second ?: 2160,
+                    minimumMaximumHeight = requestedDisplaySpec?.height ?: 2160,
                 )
             }
         }
@@ -130,13 +153,14 @@ class RfbClient(
             try {
                 while (!closed && (!virtualLayoutReceived || displayResizeInProgress)) readServerMessage()
             } catch (failure: java.net.SocketTimeoutException) {
-                val message = if (virtualLayoutReceived) {
-                    val target = lastRequestedDisplaySize
-                    "Mac 已创建虚拟显示器，但未确认尺寸 ${target?.first}×${target?.second}（当前 ${width}×${height}）"
-                } else {
-                    "Mac 未确认创建虚拟显示器"
+                if (!virtualLayoutReceived) {
+                    throw VirtualDisplayUnsupportedException("Mac 未确认创建虚拟显示器", failure)
                 }
-                throw RfbException(message, failure)
+                val target = lastRequestedDisplaySpec
+                throw RfbException(
+                    "Mac 已创建虚拟显示器，但未确认尺寸 ${target?.width}×${target?.height}（当前 ${width}×${height}）",
+                    failure,
+                )
             }
         } else {
             sendUpdateRequest(incremental = false)
@@ -180,7 +204,7 @@ class RfbClient(
             if (30 !in offered || credentials.username.isBlank() || credentials.password.isBlank() ||
                 credentials.authMode !in setOf(AuthMode.AUTO, AuthMode.MAC_ACCOUNT)
             ) {
-                throw RfbException("Mac 虚拟显示器需要使用 Mac 登录账户认证")
+                throw VirtualDisplayUnsupportedException("Mac 虚拟显示器需要使用 Mac 登录账户认证")
             }
             30
         } else {
@@ -357,7 +381,7 @@ class RfbClient(
             val capabilityByte = 6 + APPLE_DISPLAY_CONFIGURATION / 8
             val capabilityBit = 1 shl (7 - APPLE_DISPLAY_CONFIGURATION % 8)
             if (nameBytes.size < 22 || nameBytes[capabilityByte].toInt() and capabilityBit == 0) {
-                throw RfbException("Mac 未公布虚拟显示器配置能力")
+                throw VirtualDisplayUnsupportedException("Mac 未公布虚拟显示器配置能力")
             }
             22
         } else {
@@ -367,32 +391,44 @@ class RfbClient(
         pixels = IntArray(width * height)
     }
 
-    private fun sendSetPixelFormat() {
-        output.writeByte(0) // message type
-        output.writeByte(0)
-        output.writeByte(0)
-        output.writeByte(0)
-        output.writeByte(32) // bits per pixel
-        output.writeByte(24) // depth
-        output.writeByte(0) // little endian
-        output.writeByte(1) // true colour
-        output.writeShort(255)
-        output.writeShort(255)
-        output.writeShort(255)
-        output.writeByte(16) // red shift
-        output.writeByte(8) // green shift
-        output.writeByte(0) // blue shift
-        output.writeByte(0)
-        output.writeByte(0)
-        output.writeByte(0)
+    private fun sendSetPixelFormat(format: RfbPixelFormat = currentPixelFormat) {
+        output.writeSetPixelFormat(format)
         output.flush()
+    }
+
+    private fun DataOutputStream.writeSetPixelFormat(format: RfbPixelFormat) {
+        writeByte(0) // message type
+        writeByte(0)
+        writeByte(0)
+        writeByte(0)
+        writeByte(format.bitsPerPixel)
+        writeByte(format.depth)
+        writeByte(0) // little endian
+        writeByte(1) // true colour
+        writeShort(format.redMax)
+        writeShort(format.greenMax)
+        writeShort(format.blueMax)
+        writeByte(format.redShift)
+        writeByte(format.greenShift)
+        writeByte(format.blueShift)
+        writeByte(0)
+        writeByte(0)
+        writeByte(0)
+    }
+
+    /**
+     * Requests a pixel-format override for standard RFB sessions. Applied on the
+     * reader thread strictly between frames so no in-flight update is mis-decoded.
+     */
+    internal fun requestPixelFormat(format: RfbPixelFormat?) {
+        requestedPixelFormat = format
     }
 
     private fun sendSetEncodings() {
         output.writeByte(2)
         output.writeByte(0)
         val encodings = if (options.appleVirtualDisplay) {
-            intArrayOf(16, 1, 0, APPLE_DISPLAY_INFO, APPLE_DISPLAY_LAYOUT)
+            intArrayOf(16, 1, 0, APPLE_DISPLAY_INFO, APPLE_DISPLAY_LAYOUT, RICH_CURSOR)
         } else {
             options.encodings
         }
@@ -415,7 +451,54 @@ class RfbClient(
             1 -> handleSetColourMapEntries()
             2 -> callbacks.onBell()
             3 -> handleServerCutText()
+            0x14 -> handleAppleMiscStatus()
+            0x1f -> handleApplePasteboardData()
             else -> throw RfbException("收到未知的 RFB 消息类型：$messageType")
+        }
+    }
+
+    private fun handleAppleMiscStatus() {
+        if (!isAppleServer) throw RfbException("收到未知的 RFB 消息类型：20")
+        input.readUnsignedByte() // padding
+        val length = input.readUnsignedShort()
+        if (length !in 0..4096) throw RfbException("Apple 状态消息长度异常：$length")
+        val payload = ByteArray(length)
+        input.readFully(payload)
+        if (length >= 4) {
+            val sub = ((payload[0].toInt() and 0xff) shl 8) or (payload[1].toInt() and 0xff)
+            val cmd = ((payload[2].toInt() and 0xff) shl 8) or (payload[3].toInt() and 0xff)
+            if (sub == 1 && cmd == 2 && options.appleVirtualDisplay) {
+                runCatching { requestApplePasteboard() }
+            }
+        }
+    }
+
+    private fun handleApplePasteboardData() {
+        if (!isAppleServer) throw RfbException("收到未知的 RFB 消息类型：31")
+        input.readUnsignedByte() // padding
+        input.readUnsignedByte() // flags
+        input.readUnsignedByte() // padding
+        input.readInt() // echoed tag
+        val uncompressedSize = input.readInt()
+        val compressedSize = input.readInt()
+        if (compressedSize < 0 || compressedSize > 100 * 1024 * 1024) {
+            throw RfbException("Mac 剪贴板数据异常")
+        }
+        if (compressedSize == 0 || uncompressedSize <= 0) {
+            if (compressedSize > 0) skipFully(compressedSize)
+            return
+        }
+        // Skip oversized non-text clipboard payloads (e.g. high-res copied images) cleanly.
+        if (compressedSize > 2 * 1024 * 1024 || uncompressedSize > 4 * 1024 * 1024) {
+            skipFully(compressedSize)
+            onDiagnostic?.invoke("跳过超大 Mac 剪贴板（${compressedSize / 1024}KB）")
+            return
+        }
+        val compressed = ByteArray(compressedSize)
+        input.readFully(compressed)
+        val text = parseApplePasteboardArchive(compressed, compressedSize)
+        if (!text.isNullOrEmpty()) {
+            callbacks.onClipboard(text)
         }
     }
 
@@ -445,6 +528,8 @@ class RfbClient(
         var dirty: DirtyRect? = null
         var virtualLayoutChanged = false
         var receivedPixels = 0L
+        var frameBytes = 0L
+        var encodingTag = ""
 
         repeat(rectCount) {
             val x = input.readUnsignedShort()
@@ -456,18 +541,22 @@ class RfbClient(
             when (encoding) {
                 0 -> {
                     checkRect(x, y, w, h)
-                    decodeRaw(x, y, w, h)
+                    frameBytes += decodeRaw(x, y, w, h)
+                    encodingTag = if (encodingTag.isEmpty() || encodingTag == "Raw") "Raw" else "Mix"
                     receivedPixels += w.toLong() * h
                     dirty = accumulate(dirty, x, y, w, h)
                 }
                 1 -> {
                     checkRect(x, y, w, h)
                     decodeCopyRect(x, y, w, h)
+                    frameBytes += 4
+                    if (encodingTag.isEmpty()) encodingTag = "Copy"
                     dirty = accumulate(dirty, x, y, w, h)
                 }
                 16 -> {
                     checkRect(x, y, w, h)
-                    decodeZrle(x, y, w, h)
+                    frameBytes += decodeZrle(x, y, w, h)
+                    encodingTag = if (encodingTag.isEmpty() || encodingTag == "ZRLE") "ZRLE" else "Mix"
                     receivedPixels += w.toLong() * h
                     dirty = accumulate(dirty, x, y, w, h)
                 }
@@ -501,12 +590,18 @@ class RfbClient(
                         dirty = DirtyRect(0, 0, w, h)
                     }
                 }
+                RICH_CURSOR -> {
+                    decodeRichCursor(hotspotX = x, hotspotY = y, w = w, h = h)
+                }
                 else -> throw RfbException("不支持的图形编码：$encoding")
             }
         }
 
         val received = System.nanoTime()
+        val receiveNanos = received - started
         activeFrameReceiveNanos = 0L
+        lastFrameBytes = frameBytes
+        lastFrameEncoding = encodingTag
         if (options.appleVirtualDisplay) {
             synchronized(displayLock) {
                 if (virtualLayoutChanged) {
@@ -520,7 +615,7 @@ class RfbClient(
                     }
                 } else if (virtualLayoutReceived && dirty != null) {
                     if (!displayResizeInProgress && !fullFramePending && receivedPixels >= width.toLong() * height / 4) {
-                        activeFrameReceiveNanos = received - started
+                        activeFrameReceiveNanos = receiveNanos
                     }
                     fullFramePending = false
                     sendPendingDisplaySize()
@@ -529,7 +624,23 @@ class RfbClient(
                 }
             }
         } else {
-            sendUpdateRequest(incremental = true)
+            if (receivedPixels >= width.toLong() * height / 4) {
+                activeFrameReceiveNanos = receiveNanos
+            }
+            val nextFormat = pickNextPixelFormat(received, receiveNanos, receivedPixels)
+            if (nextFormat != null && nextFormat != currentPixelFormat) {
+                val upgrade = nextFormat.bitsPerPixel > currentPixelFormat.bitsPerPixel
+                currentPixelFormat = nextFormat
+                // Standard RFB is lockstep: no update is in flight here, so
+                // SetPixelFormat + FramebufferUpdateRequest in one flush is race-free.
+                writeMessage {
+                    writeSetPixelFormat(nextFormat)
+                    writeUpdateRequest(incremental = !upgrade)
+                }
+                onDiagnostic?.invoke("画质切换 ${nextFormat.bitsPerPixel}bit")
+            } else {
+                sendUpdateRequest(incremental = true)
+            }
         }
         if (dirty != null && (!options.appleVirtualDisplay || virtualLayoutReceived)) {
             if (receivedPixels > 0) lastPixelFrameNanos = received
@@ -538,11 +649,83 @@ class RfbClient(
         }
     }
 
+    private fun pickNextPixelFormat(
+        nowNanos: Long,
+        receiveNanos: Long,
+        receivedPixels: Long,
+    ): RfbPixelFormat? {
+        val manual = requestedPixelFormat
+        if (manual != null) return manual
+        if (!options.adaptivePixelFormat || width <= 0 || height <= 0) return null
+        if (receivedPixels < width.toLong() * height / 8) return null
+
+        val recentlyActive = lastInteractionNanos != 0L && nowNanos - lastInteractionNanos <= 1_500_000_000L
+        val slowThreshold = if (recentlyActive) 150_000_000L else 320_000_000L
+        if (receiveNanos >= slowThreshold) {
+            slowFormatFrames++
+            fastFormatFrames = 0
+        } else if (receiveNanos <= 80_000_000L) {
+            fastFormatFrames++
+            slowFormatFrames = 0
+        } else {
+            slowFormatFrames = 0
+            fastFormatFrames = 0
+        }
+        if (nowNanos < nextPixelFormatChangeNanos) return null
+
+        val shouldStepDown = slowFormatFrames >= 2 || receiveNanos >= 500_000_000L
+        if (shouldStepDown) {
+            // macOS screensharingd only supports 16-bit and 32-bit pixel formats
+            // ("Only 16 or 32 bit pixels supported") and closes the socket on 8-bit.
+            val lower = when (currentPixelFormat) {
+                RfbPixelFormat.TRUE_COLOR_32 -> RfbPixelFormat.RGB565_16
+                RfbPixelFormat.RGB565_16 -> if (isAppleServer) null else RfbPixelFormat.RGB332_8
+                RfbPixelFormat.RGB332_8 -> null
+            }
+            if (lower != null) {
+                slowFormatFrames = 0
+                fastFormatFrames = 0
+                nextPixelFormatChangeNanos = nowNanos + 2_500_000_000L
+                return lower
+            }
+        }
+        if (currentPixelFormat != RfbPixelFormat.TRUE_COLOR_32 && fastFormatFrames >= 6 && !recentlyActive) {
+            val higher = when (currentPixelFormat) {
+                RfbPixelFormat.RGB332_8 -> RfbPixelFormat.RGB565_16
+                RfbPixelFormat.RGB565_16 -> RfbPixelFormat.TRUE_COLOR_32
+                RfbPixelFormat.TRUE_COLOR_32 -> null
+            }
+            if (higher != null) {
+                slowFormatFrames = 0
+                fastFormatFrames = 0
+                nextPixelFormatChangeNanos = nowNanos + 4_000_000_000L
+                return higher
+            }
+        }
+        return null
+    }
+
     internal fun requestVirtualDisplaySize(width: Int, height: Int) {
+        requestVirtualDisplaySize(width, height, hiDpi = false)
+    }
+
+    internal fun requestVirtualDisplaySize(width: Int, height: Int, hiDpi: Boolean) {
         if (!options.appleVirtualDisplay || width <= 0 || height <= 0) return
-        val size = width.coerceIn(800, 3840) to height.coerceIn(600, 3840)
+        val spec = if (hiDpi) {
+            VirtualDisplaySpec(
+                width = (width.coerceIn(1600, 3840) and 1.inv()).coerceAtLeast(1600),
+                height = (height.coerceIn(1200, 3840) and 1.inv()).coerceAtLeast(1200),
+                hiDpi = true,
+            )
+        } else {
+            VirtualDisplaySpec(
+                width = width.coerceIn(800, 3840),
+                height = height.coerceIn(600, 3840),
+                hiDpi = false,
+            )
+        }
         synchronized(displayLock) {
-            requestedDisplaySize = size
+            requestedDisplaySpec = spec
             sendPendingDisplaySize()
         }
     }
@@ -559,18 +742,21 @@ class RfbClient(
     }
 
     private fun sendPendingDisplaySize() {
-        val size = requestedDisplaySize ?: return
+        val spec = requestedDisplaySpec ?: return
+        val sameAsActive = lastRequestedDisplaySpec == null && !spec.hiDpi &&
+            spec.width == width && spec.height == height
         if (!virtualLayoutReceived || displayResizeInProgress || fullFramePending ||
-            size == lastRequestedDisplaySize || size == (width to height)
+            spec == lastRequestedDisplaySpec || sameAsActive
         ) return
-        lastRequestedDisplaySize = size
+        lastRequestedDisplaySpec = spec
         displayResizeInProgress = true
         writeMessage {
             // Remove any old-size push region before the Mac shrinks the framebuffer.
             writeAppleUpdateArming(1, 1)
-            writeAppleDisplayConfiguration(size.first, size.second, dynamic = true)
+            writeAppleDisplayConfiguration(spec.width, spec.height, dynamic = true, hiDpi = spec.hiDpi)
         }
-        onDiagnostic?.invoke("Apple 显示配置 ${size.first}×${size.second} 动态")
+        val scaleTag = if (spec.hiDpi) "2x HiDPI" else "1x"
+        onDiagnostic?.invoke("Apple 显示配置 ${spec.width}×${spec.height} $scaleTag 动态")
     }
 
     private fun accumulate(current: DirtyRect?, x: Int, y: Int, w: Int, h: Int): DirtyRect {
@@ -603,24 +789,118 @@ class RfbClient(
     // Encodings
     // ---------------------------------------------------------------------
 
-    private fun decodeRaw(x: Int, y: Int, w: Int, h: Int) {
+    private fun decodeRaw(x: Int, y: Int, w: Int, h: Int): Long {
         val count = w * h
-        val byteCount = count * 4
+        val format = currentPixelFormat
+        val byteCount = count * format.rawBytesPerPixel
         val bytes = bytesFor(byteCount)
         input.readFully(bytes, 0, byteCount)
-        val ints = intsFor(count)
-        ByteBuffer.wrap(bytes, 0, byteCount)
-            .order(ByteOrder.LITTLE_ENDIAN)
-            .asIntBuffer()
-            .get(ints, 0, count)
-
-        var src = 0
-        for (row in 0 until h) {
-            var dst = (y + row) * width + x
-            for (col in 0 until w) {
-                pixels[dst++] = ints[src++] or 0xFF000000.toInt()
+        when (format) {
+            RfbPixelFormat.TRUE_COLOR_32 -> {
+                val ints = intsFor(count)
+                ByteBuffer.wrap(bytes, 0, byteCount)
+                    .order(ByteOrder.LITTLE_ENDIAN)
+                    .asIntBuffer()
+                    .get(ints, 0, count)
+                var src = 0
+                for (row in 0 until h) {
+                    var dst = (y + row) * width + x
+                    for (col in 0 until w) {
+                        pixels[dst++] = ints[src++] or 0xFF000000.toInt()
+                    }
+                }
+            }
+            RfbPixelFormat.RGB565_16 -> {
+                val lut = ZrleDecoder.RGB565_TO_ARGB
+                var src = 0
+                for (row in 0 until h) {
+                    var dst = (y + row) * width + x
+                    for (col in 0 until w) {
+                        val lo = bytes[src++].toInt() and 0xFF
+                        val hi = bytes[src++].toInt() and 0xFF
+                        pixels[dst++] = lut[lo or (hi shl 8)]
+                    }
+                }
+            }
+            RfbPixelFormat.RGB332_8 -> {
+                val lut = ZrleDecoder.RGB332_TO_ARGB
+                var src = 0
+                for (row in 0 until h) {
+                    var dst = (y + row) * width + x
+                    for (col in 0 until w) {
+                        pixels[dst++] = lut[bytes[src++].toInt() and 0xFF]
+                    }
+                }
             }
         }
+        return byteCount.toLong()
+    }
+
+    private fun decodeRichCursor(hotspotX: Int, hotspotY: Int, w: Int, h: Int) {
+        if (w == 0 || h == 0) {
+            callbacks.onCursor(RemoteCursor(0, 0, 0, 0, IntArray(0), RemoteCursorKind.OTHER))
+            return
+        }
+        if (w > 256 || h > 256) {
+            throw RfbException("远程光标尺寸异常（${w}×${h}）")
+        }
+        val count = w * h
+        val format = currentPixelFormat
+        val pixelBytesLen = count * format.rawBytesPerPixel
+        val maskRowBytes = (w + 7) / 8
+        val maskBytesLen = maskRowBytes * h
+        val pixelBytes = ByteArray(pixelBytesLen)
+        val maskBytes = ByteArray(maskBytesLen)
+        input.readFully(pixelBytes)
+        input.readFully(maskBytes)
+
+        val argb = IntArray(count)
+        when (format) {
+            RfbPixelFormat.TRUE_COLOR_32 -> {
+                val ints = IntArray(count)
+                ByteBuffer.wrap(pixelBytes)
+                    .order(ByteOrder.LITTLE_ENDIAN)
+                    .asIntBuffer()
+                    .get(ints)
+                for (i in 0 until count) argb[i] = ints[i] or 0xFF000000.toInt()
+            }
+            RfbPixelFormat.RGB565_16 -> {
+                val lut = ZrleDecoder.RGB565_TO_ARGB
+                var src = 0
+                for (i in 0 until count) {
+                    val lo = pixelBytes[src++].toInt() and 0xFF
+                    val hi = pixelBytes[src++].toInt() and 0xFF
+                    argb[i] = lut[lo or (hi shl 8)]
+                }
+            }
+            RfbPixelFormat.RGB332_8 -> {
+                val lut = ZrleDecoder.RGB332_TO_ARGB
+                for (i in 0 until count) {
+                    argb[i] = lut[pixelBytes[i].toInt() and 0xFF]
+                }
+            }
+        }
+        for (row in 0 until h) {
+            val maskRowOffset = row * maskRowBytes
+            val pixelRowOffset = row * w
+            for (col in 0 until w) {
+                val bit = (maskBytes[maskRowOffset + (col ushr 3)].toInt() ushr (7 - (col and 7))) and 1
+                if (bit == 0) {
+                    argb[pixelRowOffset + col] = 0
+                }
+            }
+        }
+        val kind = classifyRemoteCursor(argb, w, h, hotspotX, hotspotY)
+        callbacks.onCursor(
+            RemoteCursor(
+                width = w,
+                height = h,
+                hotspotX = hotspotX.coerceIn(0, w - 1),
+                hotspotY = hotspotY.coerceIn(0, h - 1),
+                argb = argb,
+                kind = kind,
+            ),
+        )
     }
 
     private fun decodeCopyRect(x: Int, y: Int, w: Int, h: Int) {
@@ -638,7 +918,7 @@ class RfbClient(
         }
     }
 
-    private fun decodeZrle(x: Int, y: Int, w: Int, h: Int) {
+    private fun decodeZrle(x: Int, y: Int, w: Int, h: Int): Long {
         val compressedLength = input.readInt()
         if (compressedLength < 0 || compressedLength > 64 * 1024 * 1024) {
             throw RfbException("ZRLE 数据长度异常")
@@ -649,17 +929,22 @@ class RfbClient(
         val inflater = ensureInflater()
         inflater.setInput(compressed, 0, compressedLength)
         val maxOutput = w.toLong() * h.toLong() * 5 + 65536
-        val out = ByteArrayOutputStream(minOf(maxOutput, 512L * 1024).toInt())
+        var decodedLen = 0
         var stalled = 0
         while (true) {
+            if (decodedLen == scratchDecoded.size) {
+                val nextCap = minOf(maxOutput, maxOf(scratchDecoded.size.toLong() * 2, 65536L)).toInt()
+                if (nextCap <= scratchDecoded.size) throw RfbException("ZRLE 解压数据过大")
+                scratchDecoded = scratchDecoded.copyOf(nextCap)
+            }
             val produced = try {
-                inflater.inflate(scratchInflated)
+                inflater.inflate(scratchDecoded, decodedLen, scratchDecoded.size - decodedLen)
             } catch (e: DataFormatException) {
                 throw RfbException("ZRLE 解压失败", e)
             }
             if (produced > 0) {
-                out.write(scratchInflated, 0, produced)
-                if (out.size().toLong() > maxOutput) throw RfbException("ZRLE 解压数据过大")
+                decodedLen += produced
+                if (decodedLen.toLong() > maxOutput) throw RfbException("ZRLE 解压数据过大")
                 stalled = 0
                 continue
             }
@@ -672,7 +957,8 @@ class RfbClient(
             this.inflater = null
         }
 
-        ZrleDecoder(out.toByteArray()).decodeInto(pixels, width, x, y, w, h)
+        ZrleDecoder(scratchDecoded, decodedLen, currentPixelFormat).decodeInto(pixels, width, x, y, w, h)
+        return compressedLength.toLong() + 4L
     }
 
     private fun ensureInflater(): Inflater {
@@ -696,14 +982,16 @@ class RfbClient(
 
     private fun sendUpdateRequest(incremental: Boolean) {
         if (width <= 0 || height <= 0) return
-        writeMessage {
-            writeByte(3)
-            writeByte(if (incremental) 1 else 0)
-            writeShort(0)
-            writeShort(0)
-            writeShort(width)
-            writeShort(height)
-        }
+        writeMessage { writeUpdateRequest(incremental) }
+    }
+
+    private fun DataOutputStream.writeUpdateRequest(incremental: Boolean) {
+        writeByte(3)
+        writeByte(if (incremental) 1 else 0)
+        writeShort(0)
+        writeShort(0)
+        writeShort(width)
+        writeShort(height)
     }
 
     fun requestFullFrame() {
@@ -720,26 +1008,68 @@ class RfbClient(
 
     fun sendPointerEvent(x: Int, y: Int, buttonMask: Int) {
         if (width <= 0 || height <= 0) return
+        lastInteractionNanos = System.nanoTime()
+        val px = x.coerceIn(0, width - 1)
+        val py = y.coerceIn(0, height - 1)
+        writeMessage { writePointerEvent(px, py, buttonMask) }
+    }
+
+    /** Sends an optional hover-move and button-press in a single flushed packet. */
+    internal fun sendPointerDown(x: Int, y: Int, buttonMask: Int, moveFirst: Boolean) {
+        if (width <= 0 || height <= 0) return
+        lastInteractionNanos = System.nanoTime()
         val px = x.coerceIn(0, width - 1)
         val py = y.coerceIn(0, height - 1)
         writeMessage {
-            writeByte(5)
-            val mask = if (options.appleVirtualDisplay) {
-                (buttonMask and 6.inv()) or ((buttonMask and 2) shl 1) or ((buttonMask and 4) shr 1)
-            } else {
-                buttonMask
-            }
-            writeByte(mask and 0xff)
-            writeShort(px)
-            writeShort(py)
+            if (moveFirst) writePointerEvent(px, py, 0)
+            writePointerEvent(px, py, buttonMask)
         }
     }
 
+    /** Sends multiple scroll wheel ticks (press + release pairs) in a single flushed packet. */
+    internal fun sendScrollTicks(x: Int, y: Int, wheelMask: Int, ticks: Int) {
+        if (width <= 0 || height <= 0 || ticks <= 0) return
+        lastInteractionNanos = System.nanoTime()
+        val px = x.coerceIn(0, width - 1)
+        val py = y.coerceIn(0, height - 1)
+        writeMessage {
+            repeat(ticks) {
+                writePointerEvent(px, py, wheelMask)
+                writePointerEvent(px, py, 0)
+            }
+        }
+    }
+
+    private fun DataOutputStream.writePointerEvent(px: Int, py: Int, buttonMask: Int) {
+        writeByte(5)
+        val mask = if (options.appleVirtualDisplay) {
+            (buttonMask and 6.inv()) or ((buttonMask and 2) shl 1) or ((buttonMask and 4) shr 1)
+        } else {
+            buttonMask
+        }
+        writeByte(mask and 0xff)
+        writeShort(px)
+        writeShort(py)
+    }
+
     fun sendKeyEvent(keysym: Int, down: Boolean) {
+        lastInteractionNanos = System.nanoTime()
         writeMessage { writeKeyEvent(keysym, down) }
     }
 
+    /** Sends modifiers-down, key-down, key-up, modifiers-up in a single flushed packet. */
+    internal fun sendKeyCombo(modifierKeysyms: List<Int>, keysym: Int) {
+        lastInteractionNanos = System.nanoTime()
+        writeMessage {
+            modifierKeysyms.forEach { writeKeyEvent(it, down = true) }
+            writeKeyEvent(keysym, down = true)
+            writeKeyEvent(keysym, down = false)
+            modifierKeysyms.asReversed().forEach { writeKeyEvent(it, down = false) }
+        }
+    }
+
     internal fun sendKeyPresses(keysyms: IntArray, count: Int) {
+        lastInteractionNanos = System.nanoTime()
         writeMessage {
             repeat(count) { index ->
                 writeKeyEvent(keysyms[index], down = true)
@@ -757,7 +1087,10 @@ class RfbClient(
             writeShort(0)
             writeInt(key)
         } else {
-            val timestamp = (System.nanoTime() / 1000).toInt().takeUnless { it == 0 } ?: 1
+            val nowMicros = System.nanoTime() / 1000
+            val nextMicros = maxOf(nowMicros, lastArdKeyTimestamp + 1000L)
+            lastArdKeyTimestamp = nextMicros
+            val timestamp = nextMicros.toInt().takeUnless { it == 0 } ?: 1
             val event = ByteBuffer.allocate(16)
                 .put(0xff.toByte())
                 .put(if (down) 1 else 0)
@@ -775,6 +1108,16 @@ class RfbClient(
             writeByte(0x0a)
             writeShort(0)
             writeByte(if (viewOnly) 0 else 1)
+        }
+    }
+
+    fun requestApplePasteboard() {
+        if (!options.appleVirtualDisplay) return
+        writeMessage {
+            writeByte(0x0b)
+            writeByte(0)
+            writeShort(0)
+            writeInt(1)
         }
     }
 
@@ -866,4 +1209,104 @@ class RfbClient(
             String(bytes, Charsets.ISO_8859_1)
         }
     }
+
+    private companion object {
+        const val RICH_CURSOR = -239
+    }
+}
+
+/**
+ * Classifies an RFB RichCursor bitmap so touch clients can detect text-input
+ * I-beam cursors without misclassifying standard arrows or vertical resize cursors.
+ */
+internal fun classifyRemoteCursor(
+    argb: IntArray,
+    width: Int,
+    height: Int,
+    hotspotX: Int,
+    hotspotY: Int,
+): RemoteCursorKind {
+    if (width <= 0 || height <= 0 || argb.size < width * height) return RemoteCursorKind.OTHER
+    var minX = width
+    var maxX = -1
+    var minY = height
+    var maxY = -1
+    for (y in 0 until height) {
+        val rowOff = y * width
+        for (x in 0 until width) {
+            if ((argb[rowOff + x] ushr 24) != 0) {
+                if (x < minX) minX = x
+                if (x > maxX) maxX = x
+                if (y < minY) minY = y
+                if (y > maxY) maxY = y
+            }
+        }
+    }
+    if (maxX < minX || maxY < minY) return RemoteCursorKind.OTHER
+    val bboxW = maxX - minX + 1
+    val bboxH = maxY - minY + 1
+
+    fun rowMetrics(y: Int): Pair<Int, Float> {
+        val rowOff = y * width
+        var count = 0
+        var sumX = 0
+        for (x in minX..maxX) {
+            if ((argb[rowOff + x] ushr 24) != 0) {
+                count++
+                sumX += x
+            }
+        }
+        val center = if (count > 0) sumX.toFloat() / count else -1f
+        return count to center
+    }
+
+    val relHotX = (hotspotX - minX).toFloat() / bboxW.toFloat()
+    val relHotY = (hotspotY - minY).toFloat() / bboxH.toFloat()
+
+    // Tall, narrow, vertically symmetric stem with flat serifs at top & bottom => I-beam.
+    if (bboxH >= 11 && bboxW <= 28 && bboxH >= bboxW * 1.45f &&
+        relHotX in 0.25f..0.75f && relHotY in 0.20f..0.80f
+    ) {
+        val midStart = minY + (bboxH * 3) / 10
+        val midEnd = maxY - (bboxH * 3) / 10
+        if (midEnd >= midStart) {
+            val midWidths = IntArray(midEnd - midStart + 1)
+            val bboxCenterX = (minX + maxX) / 2f
+            val centerTolerance = maxOf(2f, bboxW * 0.22f)
+            var centeredRows = 0
+            for (y in midStart..midEnd) {
+                val (cnt, cx) = rowMetrics(y)
+                midWidths[y - midStart] = cnt
+                if (cnt > 0 && kotlin.math.abs(cx - bboxCenterX) <= centerTolerance) {
+                    centeredRows++
+                }
+            }
+            midWidths.sort()
+            val medianMidW = midWidths[midWidths.size / 2]
+            val maxAllowedStem = maxOf(4, (bboxW * 0.56f).toInt())
+            if (medianMidW in 1..maxAllowedStem && centeredRows * 5 >= midWidths.size * 4) {
+                val band = maxOf(2, bboxH / 5)
+                var topMaxW = 0
+                for (y in minY until minOf(height, minY + band)) {
+                    topMaxW = maxOf(topMaxW, rowMetrics(y).first)
+                }
+                var botMaxW = 0
+                for (y in maxOf(0, maxY - band + 1)..maxY) {
+                    botMaxW = maxOf(botMaxW, rowMetrics(y).first)
+                }
+                val topEdgeW = maxOf(rowMetrics(minY).first, rowMetrics(minOf(maxY, minY + 1)).first)
+                val botEdgeW = maxOf(rowMetrics(maxY).first, rowMetrics(maxOf(minY, maxY - 1)).first)
+                val hasTopSerif = topMaxW >= medianMidW + 2 && topEdgeW >= (topMaxW * 0.65f).toInt()
+                val hasBotSerif = botMaxW >= medianMidW + 2 && botEdgeW >= (botMaxW * 0.65f).toInt()
+                if (hasTopSerif && hasBotSerif) {
+                    return RemoteCursorKind.IBEAM
+                }
+            }
+        }
+    }
+
+    if (relHotX <= 0.25f && relHotY <= 0.25f && bboxH >= 10) {
+        return RemoteCursorKind.ARROW
+    }
+    return RemoteCursorKind.OTHER
 }

@@ -109,6 +109,34 @@ class ZrleDecoderTest {
         for (i in 5 until 16) assertEquals(0xFF333333.toInt(), fb[i])
     }
 
+    @Test
+    fun rgb565ZrleSolidAndMultiRowRle() {
+        val width = 5
+        val height = 3
+        val fb = IntArray(width * height)
+        // RGB565 pure red = 0xF800 (lo=0x00, hi=0xF8), pure green = 0x07E0 (lo=0xE0, hi=0x07)
+        val out = ByteArrayOutputStream()
+        out.write(128) // plain RLE
+        out.write(0x00); out.write(0xF8); out.write(6) // 7 red pixels (wraps row 0 -> row 1)
+        out.write(0xE0); out.write(0x07); out.write(7) // 8 green pixels (wraps row 1 -> row 2)
+        val padded = out.toByteArray() + byteArrayOf(99, 99, 99) // trailing scratch bytes ignored via length
+        ZrleDecoder(padded, out.size(), RfbPixelFormat.RGB565_16).decodeInto(fb, width, 0, 0, width, height)
+        for (i in 0 until 7) assertEquals(0xFFFF0000.toInt(), fb[i])
+        for (i in 7 until 15) assertEquals(0xFF00FF00.toInt(), fb[i])
+    }
+
+    @Test
+    fun rgb332ZrleRawTile() {
+        val fb = IntArray(2 * 2)
+        // RGB332: white = 0xFF, black = 0x00, red = 0xE0, blue = 0x03
+        val data = byteArrayOf(0, 0xFF.toByte(), 0x00, 0xE0.toByte(), 0x03)
+        ZrleDecoder(data, data.size, RfbPixelFormat.RGB332_8).decodeInto(fb, 2, 0, 0, 2, 2)
+        assertEquals(0xFFFFFFFF.toInt(), fb[0])
+        assertEquals(0xFF000000.toInt(), fb[1])
+        assertEquals(0xFFFF0000.toInt(), fb[2])
+        assertEquals(0xFF0000FF.toInt(), fb[3])
+    }
+
     private fun cpixel(rgb: Int, out: ByteArrayOutputStream) {
         out.write(rgb and 0xFF)
         out.write((rgb shr 8) and 0xFF)

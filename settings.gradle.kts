@@ -14,5 +14,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "ScreenPort"
+rootProject.name = "GlassPort"
 include(":app")
