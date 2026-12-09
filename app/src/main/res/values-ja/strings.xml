@@ -260,4 +260,7 @@
     <string name="support_browser_error">ブラウザを開けません。PayPal：%1$s</string>
     <string name="support_github_title">GitHub リポジトリ（MIT）</string>
     <string name="support_github_sub">ソースコード閲覧・不具合報告・Star で応援</string>
+    <string name="session_scroll_bar">縦スクロールバー</string>
+    <string name="session_scroll_up">上にスクロール</string>
+    <string name="session_scroll_down">下にスクロール</string>
 </resources>

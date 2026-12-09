@@ -260,4 +260,7 @@
     <string name="support_browser_error">Unable to open browser. PayPal: %1$s</string>
     <string name="support_github_title">GitHub Repository (MIT)</string>
     <string name="support_github_sub">View source code, report issues, or star the project</string>
+    <string name="session_scroll_bar">Vertical scroll bar</string>
+    <string name="session_scroll_up">Scroll up</string>
+    <string name="session_scroll_down">Scroll down</string>
 </resources>

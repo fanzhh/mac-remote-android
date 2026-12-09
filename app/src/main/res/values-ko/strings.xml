@@ -260,4 +260,7 @@
     <string name="support_browser_error">브라우저를 열 수 없습니다. PayPal: %1$s</string>
     <string name="support_github_title">GitHub 저장소 (MIT)</string>
     <string name="support_github_sub">소스 코드 보기, 이슈 제보 또는 Star 누르기</string>
+    <string name="session_scroll_bar">세로 스크롤바</string>
+    <string name="session_scroll_up">위로 스크롤</string>
+    <string name="session_scroll_down">아래로 스크롤</string>
 </resources>

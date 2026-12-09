@@ -9,6 +9,8 @@ import android.widget.Toast
 import com.fanzhh.screenport.I18n
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -18,6 +20,7 @@ import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.gestures.calculateCentroid
 import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateCentroidSize
@@ -98,11 +101,13 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.saveable.rememberSaveable
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -836,6 +841,19 @@ fun SessionScreen(
             }
 
             if (!inPip && session.phase == SessionPhase.CONNECTED && !session.viewOnly && !keyboardVisible) {
+                EdgeScrollStrip(
+                    waitingForFrame = session.scrollWaitingForFrame,
+                    modifier = Modifier
+                        .align(Alignment.CenterStart)
+                        .windowInsetsPadding(WindowInsets.safeDrawing)
+                        .padding(start = 8.dp),
+                    onStep = { step ->
+                        railPopup = null
+                        railExpanded = false
+                        session.enqueueScrollStep(step)
+                    },
+                    onRelease = { session.cancelPendingScroll() },
+                )
                 BottomMouseButtons(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
@@ -1338,6 +1356,15 @@ private fun RemoteCanvas(
     LaunchedEffect(click) {
         if (click != null) clickProgress.animateTo(1f, tween(durationMillis = 440))
     }
+    val spotlightProgress = remember { Animatable(1f) }
+    LaunchedEffect(connected, viewOnly, session.cursorSpotlightToken) {
+        if (connected && !viewOnly && session.cursorSpotlightToken > 0) {
+            spotlightProgress.snapTo(0f)
+            spotlightProgress.animateTo(1f, tween(durationMillis = 1200, easing = LinearEasing))
+        } else {
+            spotlightProgress.snapTo(1f)
+        }
+    }
 
     Canvas(
         modifier.pointerInput(mode, viewOnly, connected, desktop, imeShift) {
@@ -1508,14 +1535,45 @@ private fun RemoteCanvas(
         }
         if (connected && !viewOnly && (mode == SessionMode.TOUCHPAD || session.isLeftDragging)) {
             val cursor = display.origin + Offset(session.cursorX, session.cursorY) * display.scale
-            if (cursor.x in -40f..size.width + 40f && cursor.y in -40f..size.height + 40f) {
+            if (cursor.x in -60f..size.width + 60f && cursor.y in -60f..size.height + 60f) {
+                val intro = cursorSpotlightVisual(spotlightProgress.value)
+                if (intro.haloAlpha > 0f && !SessionWindowState.inPip) {
+                    drawCircle(
+                        color = Color(0xFF38DCFF).copy(alpha = intro.haloAlpha),
+                        radius = intro.haloRadiusDp.dp.toPx(),
+                        center = cursor,
+                    )
+                    if (intro.ring1Alpha > 0f) {
+                        drawCircle(
+                            color = Color.Black.copy(alpha = intro.ring1Alpha * 0.45f),
+                            radius = intro.ring1RadiusDp.dp.toPx(),
+                            center = cursor,
+                            style = Stroke(5.dp.toPx()),
+                        )
+                        drawCircle(
+                            color = Color(0xFF38DCFF).copy(alpha = intro.ring1Alpha),
+                            radius = intro.ring1RadiusDp.dp.toPx(),
+                            center = cursor,
+                            style = Stroke(2.6.dp.toPx()),
+                        )
+                    }
+                    if (intro.ring2Alpha > 0f) {
+                        drawCircle(
+                            color = Color.White.copy(alpha = intro.ring2Alpha),
+                            radius = intro.ring2RadiusDp.dp.toPx(),
+                            center = cursor,
+                            style = Stroke(2.2.dp.toPx()),
+                        )
+                    }
+                }
+                val introScale = if (session.isLeftDragging || SessionWindowState.inPip) 1f else intro.cursorScale
                 val remoteCursor = session.remoteCursor
                 when {
                     session.isLeftDragging -> drawDragCursor(cursor.x, cursor.y, 18.dp.toPx())
                     remoteCursor != null -> {
                         val maxDim = maxOf(remoteCursor.bitmap.width, remoteCursor.bitmap.height).coerceAtLeast(1)
                         val minScale = 18.dp.toPx() / maxDim.toFloat()
-                        val cursorScale = maxOf(display.scale, minScale).coerceIn(0.6f, 3.0f)
+                        val cursorScale = (maxOf(display.scale, minScale).coerceIn(0.6f, 3.0f) * introScale).coerceAtMost(6.5f)
                         val dstW = (remoteCursor.bitmap.width * cursorScale).roundToInt().coerceAtLeast(1)
                         val dstH = (remoteCursor.bitmap.height * cursorScale).roundToInt().coerceAtLeast(1)
                         val dstX = (cursor.x - remoteCursor.hotspotX * cursorScale).roundToInt()
@@ -1527,7 +1585,7 @@ private fun RemoteCanvas(
                             filterQuality = FilterQuality.Medium,
                         )
                     }
-                    else -> drawCursor(cursor.x, cursor.y, 17.dp.toPx())
+                    else -> drawCursor(cursor.x, cursor.y, 17.dp.toPx() * introScale)
                 }
             }
         }
@@ -1581,8 +1639,184 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawCursor(x: Float
 }
 
 // ---------------------------------------------------------------------------
-// Chrome: right-edge icon rail + popup panels
+// Chrome: edge scroll strip, bottom mouse bar, right-edge icon rail + popups
 // ---------------------------------------------------------------------------
+
+/**
+ * Floating vertical scroll thumb (UU-style) docked on the screen edge.
+ *
+ * Uses pure finger-displacement stepping (never a runaway hold-to-repeat timer)
+ * paired with [LatencySafeScrollController] backpressure and instant cancellation on lift
+ * so high-latency connections never overshoot.
+ */
+@Composable
+private fun EdgeScrollStrip(
+    waitingForFrame: Boolean,
+    modifier: Modifier = Modifier,
+    onStep: (Int) -> Unit,
+    onRelease: () -> Unit,
+) {
+    val haptic = LocalHapticFeedback.current
+    val scope = rememberCoroutineScope()
+    val currentOnStep by rememberUpdatedState(onStep)
+    val currentOnRelease by rememberUpdatedState(onRelease)
+    val thumbOffsetPx = remember { Animatable(0f) }
+    var dragging by remember { mutableStateOf(false) }
+
+    val scrollBarLabel = stringResource(R.string.session_scroll_bar)
+    val scrollUpLabel = stringResource(R.string.session_scroll_up)
+    val scrollDownLabel = stringResource(R.string.session_scroll_down)
+
+    DisposableEffect(Unit) {
+        onDispose { currentOnRelease() }
+    }
+
+    val containerAlpha = if (dragging) 0.88f else 0.44f
+    val borderColor = when {
+        dragging && waitingForFrame -> Warning.copy(alpha = 0.85f)
+        dragging -> Accent.copy(alpha = 0.78f)
+        else -> PanelBorder.copy(alpha = 0.42f)
+    }
+
+    Column(
+        modifier = modifier
+            .width(36.dp)
+            .height(152.dp)
+            .clip(RoundedCornerShape(18.dp))
+            .background(Panel.copy(alpha = containerAlpha))
+            .border(1.dp, borderColor, RoundedCornerShape(18.dp))
+            .semantics { contentDescription = scrollBarLabel },
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(34.dp)
+                .clickable {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    currentOnStep(+1)
+                },
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                Icons.Rounded.KeyboardArrowUp,
+                contentDescription = scrollUpLabel,
+                tint = if (dragging) TextPrimary else TextSecondary.copy(alpha = 0.85f),
+                modifier = Modifier.size(18.dp),
+            )
+        }
+
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f)
+                .pointerInput(Unit) {
+                    val stepPx = 24.dp.toPx()
+                    val maxTravelPx = 26.dp.toPx()
+                    var dragAccumPx = 0f
+                    detectVerticalDragGestures(
+                        onDragStart = {
+                            dragging = true
+                            dragAccumPx = 0f
+                        },
+                        onDragEnd = {
+                            dragging = false
+                            dragAccumPx = 0f
+                            currentOnRelease()
+                            scope.launch {
+                                thumbOffsetPx.animateTo(0f, spring(dampingRatio = 0.72f, stiffness = 520f))
+                            }
+                        },
+                        onDragCancel = {
+                            dragging = false
+                            dragAccumPx = 0f
+                            currentOnRelease()
+                            scope.launch {
+                                thumbOffsetPx.animateTo(0f, spring(dampingRatio = 0.72f, stiffness = 520f))
+                            }
+                        },
+                        onVerticalDrag = { change, dragAmount ->
+                            change.consume()
+                            val nextThumb = (thumbOffsetPx.value + dragAmount).coerceIn(-maxTravelPx, maxTravelPx)
+                            scope.launch { thumbOffsetPx.snapTo(nextThumb) }
+                            // Reversing direction immediately discards stale opposite-sign remainder.
+                            if (dragAccumPx != 0f && (dragAccumPx > 0f) != (dragAmount > 0f)) {
+                                dragAccumPx = 0f
+                            }
+                            dragAccumPx += dragAmount
+                            while (abs(dragAccumPx) >= stepPx) {
+                                // Dragging thumb down (dragAccumPx > 0) scrolls page down (-1); up scrolls up (+1).
+                                val step = if (dragAccumPx > 0f) -1 else +1
+                                dragAccumPx += if (dragAccumPx > 0f) -stepPx else stepPx
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                currentOnStep(step)
+                            }
+                        },
+                    )
+                },
+            contentAlignment = Alignment.Center,
+        ) {
+            // Subtle center guide rail
+            Box(
+                modifier = Modifier
+                    .width(3.dp)
+                    .height(52.dp)
+                    .clip(RoundedCornerShape(2.dp))
+                    .background(PanelBorder.copy(alpha = if (dragging) 0.55f else 0.35f)),
+            )
+            // Draggable thumb pill
+            Box(
+                modifier = Modifier
+                    .offset { IntOffset(0, thumbOffsetPx.value.roundToInt()) }
+                    .width(26.dp)
+                    .height(34.dp)
+                    .clip(RoundedCornerShape(11.dp))
+                    .background(
+                        when {
+                            dragging && waitingForFrame -> Warning.copy(alpha = 0.30f)
+                            dragging -> Accent.copy(alpha = 0.42f)
+                            else -> Panel.copy(alpha = 0.78f)
+                        },
+                    )
+                    .border(
+                        1.dp,
+                        when {
+                            dragging && waitingForFrame -> Warning
+                            dragging -> Accent
+                            else -> PanelBorder.copy(alpha = 0.65f)
+                        },
+                        RoundedCornerShape(11.dp),
+                    ),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    Icons.Rounded.DragIndicator,
+                    contentDescription = null,
+                    tint = if (dragging) TextPrimary else TextSecondary,
+                    modifier = Modifier.size(15.dp),
+                )
+            }
+        }
+
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(34.dp)
+                .clickable {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    currentOnStep(-1)
+                },
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                Icons.Rounded.KeyboardArrowDown,
+                contentDescription = scrollDownLabel,
+                tint = if (dragging) TextPrimary else TextSecondary.copy(alpha = 0.85f),
+                modifier = Modifier.size(18.dp),
+            )
+        }
+    }
+}
 
 @Composable
 private fun BottomMouseButtons(

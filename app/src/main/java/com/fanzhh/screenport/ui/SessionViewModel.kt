@@ -453,6 +453,7 @@ class SessionViewModel(
         remoteCursor = null
         remoteWidth = 0
         remoteHeight = 0
+        userMovedPointerSinceConnect = false
         displayNotice = if (enabled) {
             I18n.t(R.string.notice_switching_virtual, "Switching to phone-fitted virtual display…")
         } else {
@@ -623,7 +624,17 @@ class SessionViewModel(
     var cursorY by mutableFloatStateOf(0f)
         private set
 
+    /** Increments whenever the cursor is auto-centered on connect/display switch so UI runs the spotlight intro. */
+    var cursorSpotlightToken by mutableIntStateOf(0)
+        private set
+
+    private var userMovedPointerSinceConnect = false
+
     private var scrollAccumulator = 0f
+    private val scrollController = LatencySafeScrollController()
+    var scrollWaitingForFrame by mutableStateOf(false)
+        private set
+    private val scrollDrainRunnable = Runnable { drainPendingScroll() }
 
     /** Guarded by [bitmapLock]; read from the Canvas draw scope. */
     @Volatile
@@ -780,7 +791,10 @@ class SessionViewModel(
         authMethod = ""
         framesPerSecond = 0
         bytesPerSecond = 0
-        if (!isAutoReconnect) automaticResolutionIndex = -1
+        if (!isAutoReconnect) {
+            automaticResolutionIndex = -1
+            userMovedPointerSinceConnect = false
+        }
         lastFrameDiagnosticNanos = 0L
         resetResolutionSamples()
 
@@ -1052,6 +1066,9 @@ class SessionViewModel(
         transport?.let(::closeTransport)
         transport = null
         scrollAccumulator = 0f
+        scrollController.reset()
+        scrollWaitingForFrame = false
+        mainHandler.removeCallbacks(scrollDrainRunnable)
         heldMouseButtons = 0
         isLeftDragging = false
         clipboardState.clearPendingLocalWrite()
@@ -1086,6 +1103,9 @@ class SessionViewModel(
         transport?.let(::closeTransport)
         transport = null
         scrollAccumulator = 0f
+        scrollController.reset()
+        scrollWaitingForFrame = false
+        mainHandler.removeCallbacks(scrollDrainRunnable)
         heldMouseButtons = 0
         isLeftDragging = false
         clipboardState.clearPendingLocalWrite()
@@ -1108,6 +1128,7 @@ class SessionViewModel(
         }
         remoteWidth = 0
         remoteHeight = 0
+        userMovedPointerSinceConnect = false
         remoteCursor = null
     }
 
@@ -1206,6 +1227,12 @@ class SessionViewModel(
                             frameTick++
                         }
                     }
+                    scrollController.onFrameArrived(SystemClock.elapsedRealtime())
+                    if (scrollController.pendingCount != 0) {
+                        drainPendingScroll()
+                    } else {
+                        scrollWaitingForFrame = false
+                    }
                 }
             }
         }
@@ -1213,10 +1240,27 @@ class SessionViewModel(
 
     private fun updateDisplayedGeometry(width: Int, height: Int) {
         if (remoteWidth == width && remoteHeight == height) return
-        cursorX = if (remoteWidth == 0) width / 2f else cursorX.coerceIn(0f, (width - 1).toFloat())
-        cursorY = if (remoteHeight == 0) height / 2f else cursorY.coerceIn(0f, (height - 1).toFloat())
+        val shouldCenter = remoteWidth == 0 || !userMovedPointerSinceConnect
+        val prevW = remoteWidth
+        val prevH = remoteHeight
         remoteWidth = width
         remoteHeight = height
+        if (shouldCenter) {
+            cursorX = width / 2f
+            cursorY = height / 2f
+            if (!viewOnly) {
+                val cx = cursorX.roundToInt()
+                val cy = cursorY.roundToInt()
+                submitMotion(cx, cy, heldMouseButtons)
+            }
+            cursorSpotlightToken++
+        } else if (prevW > 0 && prevH > 0) {
+            cursorX = (cursorX * width / prevW.toFloat()).coerceIn(0f, (width - 1).toFloat())
+            cursorY = (cursorY * height / prevH.toFloat()).coerceIn(0f, (height - 1).toFloat())
+        } else {
+            cursorX = cursorX.coerceIn(0f, (width - 1).toFloat())
+            cursorY = cursorY.coerceIn(0f, (height - 1).toFloat())
+        }
         lastPointerClick = null
         SessionWindowState.aspectRatio = aspectRatioFor(width, height)
     }
@@ -1617,6 +1661,7 @@ class SessionViewModel(
         if (width <= 0 || height <= 0 || surfaceWidthPx <= 0f) return
         val sensitivity = 1.35f
         val scale = width / surfaceWidthPx * sensitivity
+        userMovedPointerSinceConnect = true
         cursorX = (cursorX + deltaX * scale).coerceIn(0f, (width - 1).toFloat())
         cursorY = (cursorY + deltaY * scale).coerceIn(0f, (height - 1).toFloat())
         sendPointerAtCursor(heldMouseButtons)
@@ -1626,6 +1671,7 @@ class SessionViewModel(
         val width = remoteWidth
         val height = remoteHeight
         if (width <= 0 || height <= 0) return
+        userMovedPointerSinceConnect = true
         cursorX = x.coerceIn(0f, (width - 1).toFloat())
         cursorY = y.coerceIn(0f, (height - 1).toFloat())
         sendPointerAtCursor(buttonMask)
@@ -1649,6 +1695,7 @@ class SessionViewModel(
 
     fun pressMouseButton(buttonMask: Int) {
         if (phase != SessionPhase.CONNECTED || viewOnly) return
+        userMovedPointerSinceConnect = true
         noteMouseActionForClipboard(buttonMask)
         heldMouseButtons = heldMouseButtons or buttonMask
         isLeftDragging = (heldMouseButtons and 1) != 0
@@ -1683,12 +1730,14 @@ class SessionViewModel(
 
     fun clickAt(x: Float, y: Float, button: Int = 1) {
         if (phase != SessionPhase.CONNECTED || viewOnly) return
+        userMovedPointerSinceConnect = true
         cursorX = x.coerceIn(0f, (remoteWidth - 1).coerceAtLeast(1).toFloat())
         cursorY = y.coerceIn(0f, (remoteHeight - 1).coerceAtLeast(1).toFloat())
         enqueueClick(button, moveFirst = true)
     }
 
     private fun enqueueClick(button: Int, moveFirst: Boolean) {
+        userMovedPointerSinceConnect = true
         noteMouseActionForClipboard(button)
         val x = cursorX.roundToInt()
         val y = cursorY.roundToInt()
@@ -1702,6 +1751,7 @@ class SessionViewModel(
 
     fun pointerDown(x: Float, y: Float, buttonMask: Int) {
         if (phase != SessionPhase.CONNECTED || viewOnly) return
+        userMovedPointerSinceConnect = true
         cursorX = x.coerceIn(0f, (remoteWidth - 1).coerceAtLeast(1).toFloat())
         cursorY = y.coerceIn(0f, (remoteHeight - 1).coerceAtLeast(1).toFloat())
         if ((buttonMask and 1) != 0) isLeftDragging = true
@@ -1747,6 +1797,48 @@ class SessionViewModel(
         val py = y.roundToInt().coerceAtLeast(0)
         submitInput { client ->
             client.sendScrollTicks(px, py, mask, ticks)
+        }
+    }
+
+    /**
+     * Enqueues discrete scroll steps from the side scroll bar (+1 = up, -1 = down).
+     * Paced by [LatencySafeScrollController] so high-latency links never accumulate runaway bursts.
+     */
+    fun enqueueScrollStep(steps: Int) {
+        if (phase != SessionPhase.CONNECTED || viewOnly || steps == 0) return
+        scrollController.enqueue(steps)
+        drainPendingScroll()
+    }
+
+    /** Immediately drops any unsent scroll steps when the user lifts their finger off the scroll bar. */
+    fun cancelPendingScroll() {
+        scrollController.cancel()
+        scrollWaitingForFrame = false
+        mainHandler.removeCallbacks(scrollDrainRunnable)
+    }
+
+    private fun drainPendingScroll() {
+        mainHandler.removeCallbacks(scrollDrainRunnable)
+        if (phase != SessionPhase.CONNECTED || viewOnly) {
+            scrollController.cancel()
+            scrollWaitingForFrame = false
+            return
+        }
+        val now = SystemClock.elapsedRealtime()
+        val dispatch = scrollController.pollDispatch(now)
+        if (dispatch != 0) {
+            val mask = if (dispatch > 0) 8 else 16
+            val ticks = abs(dispatch)
+            val px = cursorX.roundToInt().coerceAtLeast(0)
+            val py = cursorY.roundToInt().coerceAtLeast(0)
+            submitInput { client ->
+                client.sendScrollTicks(px, py, mask, ticks)
+            }
+        }
+        scrollWaitingForFrame = scrollController.isWaitingForAck
+        val nextDelay = scrollController.nextPollDelayMs(now)
+        if (nextDelay != null) {
+            mainHandler.postDelayed(scrollDrainRunnable, nextDelay)
         }
     }
 

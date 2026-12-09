@@ -260,4 +260,7 @@
     <string name="support_browser_error">无法打开浏览器，PayPal 账号：%1$s</string>
     <string name="support_github_title">GitHub 开源仓库（MIT）</string>
     <string name="support_github_sub">查看源码、提交反馈或点个 Star 支持</string>
+    <string name="session_scroll_bar">上下滚动条</string>
+    <string name="session_scroll_up">向上滚动</string>
+    <string name="session_scroll_down">向下滚动</string>
 </resources>

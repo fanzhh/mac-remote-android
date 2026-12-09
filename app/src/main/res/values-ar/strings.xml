@@ -260,4 +260,7 @@
     <string name="support_browser_error">تعذر فتح المتصفح. PayPal: %1$s</string>
     <string name="support_github_title">مستودع GitHub (MIT)</string>
     <string name="support_github_sub">عرض الكود المصدري أو الإبلاغ عن مشكلة أو منح نجمة</string>
+    <string name="session_scroll_bar">شريط التمرير العمودي</string>
+    <string name="session_scroll_up">التمرير لأعلى</string>
+    <string name="session_scroll_down">التمرير لأسفل</string>
 </resources>
