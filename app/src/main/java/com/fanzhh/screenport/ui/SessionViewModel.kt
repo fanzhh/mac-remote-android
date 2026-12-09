@@ -251,7 +251,6 @@ class SessionViewModel(
     val profile: HostProfile,
     private val store: ProfileStore,
     initialSettings: AppSettings,
-    private val onFirstConnected: (() -> Unit)? = null,
 ) {
     private val appContext = context.applicationContext
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -687,7 +686,6 @@ class SessionViewModel(
                 reconnectAttempt = 0
                 phase = SessionPhase.CONNECTED
                 stage = I18n.t(R.string.stage_connected, "Connected")
-                onFirstConnected?.invoke()
                 startStats()
                 startRemoteClipboardPolling(connection)
             }

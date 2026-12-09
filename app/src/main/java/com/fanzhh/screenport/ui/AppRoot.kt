@@ -20,7 +20,6 @@ import com.fanzhh.screenport.MainActivity
 import com.fanzhh.screenport.I18n
 import com.fanzhh.screenport.R
 import com.fanzhh.screenport.data.HostProfile
-import com.fanzhh.screenport.data.LicenseManager
 import com.fanzhh.screenport.data.ProfileStore
 import com.fanzhh.screenport.net.NearbyDiscovery
 import com.fanzhh.screenport.net.probeHostReachable
@@ -38,7 +37,6 @@ private sealed interface Screen {
 fun AppRoot() {
     val context = LocalContext.current
     val store = remember { ProfileStore(context) }
-    val licenseManager = remember { LicenseManager(context) }
     var hosts by remember { mutableStateOf(store.loadHosts()) }
     var settings by remember { mutableStateOf(store.loadSettings()) }
     var screen by remember { mutableStateOf<Screen>(Screen.Home) }
@@ -97,9 +95,6 @@ fun AppRoot() {
     }
 
     val atHome = screen is Screen.Home
-    LaunchedEffect(atHome, SessionWindowState.windowFocusCount) {
-        if (atHome) licenseManager.refresh()
-    }
     DisposableEffect(atHome) {
         onDispose { discovery.stop() }
     }
@@ -108,16 +103,12 @@ fun AppRoot() {
         Screen.Home -> HomeScreen(
             hosts = hosts,
             settings = settings,
-            licenseStatus = licenseManager.status,
             nearby = nearby,
             scanning = scanning,
             discoveryError = discoveryError,
             hostStatus = hostStatus,
             probing = probing,
-            onRefresh = {
-                licenseManager.refresh()
-                probeRequest++
-            },
+            onRefresh = { probeRequest++ },
             onToggleScan = { enabled ->
                 if (enabled) {
                     startDiscovery()
@@ -127,9 +118,7 @@ fun AppRoot() {
             },
             onConnect = { host, rememberCredentials ->
                 if (rememberCredentials) hosts = store.upsert(host)
-                if (licenseManager.refresh().canConnect) {
-                    screen = Screen.Session(host)
-                }
+                screen = Screen.Session(host)
             },
             onEdit = { host -> screen = Screen.Editor(host) },
             onDelete = { host -> hosts = store.delete(host.id) },
@@ -150,7 +139,6 @@ fun AppRoot() {
                 settings = updated
                 store.saveSettings(updated)
             },
-            onActivateLicense = { code -> licenseManager.activate(code) },
         )
 
         is Screen.Editor -> EditorScreen(
@@ -175,7 +163,6 @@ fun AppRoot() {
                     profile = current.host,
                     store = store,
                     initialSettings = settings,
-                    onFirstConnected = { licenseManager.markTrialStartedIfNeeded() },
                 )
             }
             val supportsPip = remember {

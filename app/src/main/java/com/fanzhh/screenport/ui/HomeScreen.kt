@@ -91,10 +91,8 @@ import com.fanzhh.screenport.AppLanguage
 import com.fanzhh.screenport.AppMeta
 import com.fanzhh.screenport.I18n
 import com.fanzhh.screenport.R
-import com.fanzhh.screenport.data.ActivationResult
 import com.fanzhh.screenport.data.AppSettings
 import com.fanzhh.screenport.data.HostProfile
-import com.fanzhh.screenport.data.LicenseStatus
 import com.fanzhh.screenport.data.SshAuth
 import com.fanzhh.screenport.net.NearbyHost
 import com.fanzhh.screenport.protocol.AuthMode
@@ -103,7 +101,6 @@ import com.fanzhh.screenport.protocol.AuthMode
 fun HomeScreen(
     hosts: List<HostProfile>,
     settings: AppSettings,
-    licenseStatus: LicenseStatus,
     nearby: List<NearbyHost>,
     scanning: Boolean,
     discoveryError: String?,
@@ -117,18 +114,13 @@ fun HomeScreen(
     onAdd: () -> Unit,
     onAddNearby: (NearbyHost) -> Unit,
     onSaveSettings: (AppSettings) -> Unit,
-    onActivateLicense: (String) -> ActivationResult,
 ) {
     var credentialHost by remember { mutableStateOf<HostProfile?>(null) }
     var deleteHost by remember { mutableStateOf<HostProfile?>(null) }
     var settingsOpen by remember { mutableStateOf(false) }
-    var licenseDialogOpen by remember { mutableStateOf(false) }
+    var supportDialogOpen by remember { mutableStateOf(false) }
 
     fun requestConnect(host: HostProfile) {
-        if (!licenseStatus.canConnect) {
-            licenseDialogOpen = true
-            return
-        }
         if (host.needsCredentials()) {
             credentialHost = host
         } else {
@@ -164,35 +156,6 @@ fun HomeScreen(
                 ),
             ) {
                 item { HomeHeader(onSettings = { settingsOpen = true }, onRefresh = onRefresh, probing = probing) }
-                if (licenseStatus is LicenseStatus.TrialExpired) {
-                    item {
-                        Spacer(Modifier.height(14.dp))
-                        LicenseBanner(
-                            title = stringResource(R.string.license_banner_expired_title),
-                            subtitle = stringResource(
-                                R.string.license_banner_expired_sub,
-                                AppMeta.EARLY_BIRD_PRICE_CN,
-                                AppMeta.EARLY_BIRD_PRICE_GLOBAL,
-                            ),
-                            expired = true,
-                            onClick = { licenseDialogOpen = true },
-                        )
-                    }
-                } else if (licenseStatus is LicenseStatus.TrialActive && licenseStatus.daysLeft <= 4) {
-                    item {
-                        Spacer(Modifier.height(14.dp))
-                        LicenseBanner(
-                            title = stringResource(R.string.license_banner_active_title, licenseStatus.daysLeft),
-                            subtitle = stringResource(
-                                R.string.license_banner_active_sub,
-                                AppMeta.EARLY_BIRD_PRICE_CN,
-                                AppMeta.EARLY_BIRD_PRICE_GLOBAL,
-                            ),
-                            expired = false,
-                            onClick = { licenseDialogOpen = true },
-                        )
-                    }
-                }
                 item { Spacer(Modifier.height(18.dp)) }
 
                 item {
@@ -259,21 +222,18 @@ fun HomeScreen(
     if (settingsOpen) {
         SettingsDialog(
             settings = settings,
-            licenseStatus = licenseStatus,
             onDismiss = { settingsOpen = false },
             onChange = onSaveSettings,
-            onOpenLicense = {
+            onOpenSupport = {
                 settingsOpen = false
-                licenseDialogOpen = true
+                supportDialogOpen = true
             },
         )
     }
 
-    if (licenseDialogOpen) {
-        LicenseDialog(
-            status = licenseStatus,
-            onDismiss = { licenseDialogOpen = false },
-            onActivate = onActivateLicense,
+    if (supportDialogOpen) {
+        SupportDialog(
+            onDismiss = { supportDialogOpen = false },
         )
     }
 
@@ -841,10 +801,9 @@ private fun CredentialDialog(
 @Composable
 private fun SettingsDialog(
     settings: AppSettings,
-    licenseStatus: LicenseStatus,
     onDismiss: () -> Unit,
     onChange: (AppSettings) -> Unit,
-    onOpenLicense: () -> Unit,
+    onOpenSupport: () -> Unit,
 ) {
     val context = LocalContext.current
     var changelogVisible by remember { mutableStateOf(false) }
@@ -864,43 +823,19 @@ private fun SettingsDialog(
                     Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(12.dp))
-                        .background(
-                            when (licenseStatus) {
-                                is LicenseStatus.Licensed -> SuccessSoft
-                                is LicenseStatus.TrialExpired -> DangerSoft
-                                else -> AccentSoft
-                            },
-                        )
-                        .clickable { onOpenLicense() }
+                        .background(AccentSoft)
+                        .clickable { onOpenSupport() }
                         .padding(horizontal = 12.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Column(Modifier.weight(1f)) {
                         Text(
-                            text = when (licenseStatus) {
-                                is LicenseStatus.Licensed -> stringResource(R.string.license_status_licensed, licenseStatus.license.tierLabel)
-                                is LicenseStatus.TrialNotStarted -> stringResource(R.string.license_status_not_started)
-                                is LicenseStatus.TrialActive -> stringResource(R.string.license_status_active, licenseStatus.daysLeft)
-                                is LicenseStatus.TrialExpired -> stringResource(R.string.license_status_expired)
-                            },
+                            text = stringResource(R.string.support_card_title),
                             style = MaterialTheme.typography.titleSmall,
-                            color = when (licenseStatus) {
-                                is LicenseStatus.Licensed -> Success
-                                is LicenseStatus.TrialExpired -> Danger
-                                else -> Accent
-                            },
+                            color = Accent,
                         )
                         Text(
-                            text = when (licenseStatus) {
-                                is LicenseStatus.Licensed -> stringResource(R.string.license_sub_id, licenseStatus.license.licenseId)
-                                is LicenseStatus.TrialNotStarted -> stringResource(R.string.license_sub_not_started)
-                                is LicenseStatus.TrialActive -> stringResource(
-                                    R.string.license_sub_active,
-                                    AppMeta.EARLY_BIRD_PRICE_CN,
-                                    AppMeta.EARLY_BIRD_PRICE_GLOBAL,
-                                )
-                                is LicenseStatus.TrialExpired -> stringResource(R.string.license_sub_expired)
-                            },
+                            text = stringResource(R.string.support_card_sub),
                             style = MaterialTheme.typography.labelSmall,
                             color = TextSecondary,
                         )
@@ -1065,216 +1000,121 @@ private fun SettingsDialog(
 }
 
 @Composable
-private fun LicenseBanner(
-    title: String,
-    subtitle: String,
-    expired: Boolean,
-    onClick: () -> Unit,
-) {
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
-            .background(if (expired) DangerSoft else WarningSoft)
-            .border(1.dp, if (expired) Danger.copy(alpha = 0.28f) else Warning.copy(alpha = 0.25f), RoundedCornerShape(16.dp))
-            .clickable(onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(Modifier.weight(1f)) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleSmall,
-                color = if (expired) Danger else Warning,
-            )
-            Spacer(Modifier.height(2.dp))
-            Text(
-                text = subtitle,
-                style = MaterialTheme.typography.labelSmall,
-                color = TextSecondary,
-                lineHeight = 16.sp,
-            )
-        }
-        Spacer(Modifier.width(8.dp))
-        Text(
-            text = stringResource(if (expired) R.string.license_cta_unlock else R.string.license_cta_buy),
-            style = MaterialTheme.typography.labelMedium,
-            color = if (expired) Danger else Accent,
-            fontWeight = FontWeight.SemiBold,
-        )
-    }
-}
-
-@Composable
-private fun LicenseDialog(
-    status: LicenseStatus,
+private fun SupportDialog(
     onDismiss: () -> Unit,
-    onActivate: (String) -> ActivationResult,
 ) {
     val context = LocalContext.current
-    var code by remember { mutableStateOf("") }
-    var feedback by remember { mutableStateOf<String?>(null) }
 
-    fun openPurchaseUrl(url: String) {
-        if (url.isNotBlank()) {
-            runCatching {
-                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-            }.onFailure {
-                Toast.makeText(
-                    context,
-                    context.getString(R.string.license_browser_error, AppMeta.AUTHOR_EMAIL),
-                    Toast.LENGTH_LONG,
-                ).show()
-            }
-        } else {
-            runCatching {
-                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                cm?.setPrimaryClip(ClipData.newPlainText("GlassPort Email", AppMeta.AUTHOR_EMAIL))
-            }
+    fun openExternalUrl(url: String) {
+        runCatching {
+            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        }.onFailure {
             Toast.makeText(
                 context,
-                context.getString(R.string.license_checkout_coming, AppMeta.AUTHOR_EMAIL),
+                context.getString(R.string.support_browser_error, AppMeta.PAYPAL_EMAIL),
                 Toast.LENGTH_LONG,
             ).show()
         }
     }
 
+    fun copyPayPal() {
+        runCatching {
+            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+            cm?.setPrimaryClip(ClipData.newPlainText("GlassPort PayPal", AppMeta.PAYPAL_EMAIL))
+        }
+        Toast.makeText(
+            context,
+            context.getString(R.string.support_paypal_copied, AppMeta.PAYPAL_EMAIL),
+            Toast.LENGTH_LONG,
+        ).show()
+    }
+
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.license_dialog_title, AppMeta.APP_NAME)) },
+        title = { Text(stringResource(R.string.support_dialog_title, AppMeta.APP_NAME)) },
         text = {
             Column(
                 Modifier
-                    .heightIn(max = 460.dp)
+                    .heightIn(max = 440.dp)
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                when (status) {
-                    is LicenseStatus.Licensed -> {
-                        Column(
-                            Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(SuccessSoft)
-                                .padding(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
-                            Text(
-                                stringResource(R.string.license_status_licensed, status.license.tierLabel),
-                                style = MaterialTheme.typography.titleSmall,
-                                color = Success,
-                            )
-                            Text(
-                                stringResource(R.string.license_active_detail, status.license.licenseId),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = TextSecondary,
-                                lineHeight = 18.sp,
-                            )
-                        }
+                Text(
+                    stringResource(R.string.support_dialog_body, AppMeta.APP_NAME),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TextSecondary,
+                    lineHeight = 19.sp,
+                )
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(AccentSoft)
+                        .padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Text(
+                        stringResource(R.string.support_paypal_label),
+                        style = MaterialTheme.typography.titleSmall,
+                        color = Accent,
+                    )
+                    Text(
+                        AppMeta.PAYPAL_EMAIL,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextPrimary,
+                    )
+                }
+                Button(
+                    onClick = { openExternalUrl(AppMeta.PAYPAL_DONATE_URL) },
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = OnAccent),
+                ) {
+                    Text(stringResource(R.string.support_btn_paypal))
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(
+                        onClick = ::copyPayPal,
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(12.dp),
+                    ) {
+                        Text(stringResource(R.string.support_btn_copy_paypal), maxLines = 1)
                     }
-
-                    else -> {
-                        val headerText = when (status) {
-                            is LicenseStatus.TrialNotStarted -> stringResource(R.string.license_header_not_started)
-                            is LicenseStatus.TrialActive -> stringResource(R.string.license_header_active, status.daysLeft)
-                            is LicenseStatus.TrialExpired -> stringResource(R.string.license_header_expired)
-                            is LicenseStatus.Licensed -> ""
-                        }
+                    OutlinedButton(
+                        onClick = { openExternalUrl(AppMeta.SUPPORT_URL) },
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(12.dp),
+                    ) {
+                        Text(stringResource(R.string.support_btn_more), maxLines = 1)
+                    }
+                }
+                HorizontalDivider(color = PanelBorder)
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable { openExternalUrl(AppMeta.GITHUB_URL) }
+                        .padding(vertical = 6.dp, horizontal = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f)) {
                         Text(
-                            headerText,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = if (status is LicenseStatus.TrialExpired) Danger else TextSecondary,
-                            lineHeight = 18.sp,
-                        )
-                        Column(
-                            Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(AccentSoft)
-                                .padding(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
-                            Text(
-                                stringResource(
-                                    R.string.license_offer_title,
-                                    AppMeta.EARLY_BIRD_PRICE_CN,
-                                    AppMeta.EARLY_BIRD_PRICE_GLOBAL,
-                                ),
-                                style = MaterialTheme.typography.titleSmall,
-                                color = Accent,
-                            )
-                            Text(
-                                stringResource(
-                                    R.string.license_offer_sub,
-                                    AppMeta.REGULAR_PRICE_CN,
-                                    AppMeta.REGULAR_PRICE_GLOBAL,
-                                ),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = TextSecondary,
-                                lineHeight = 16.sp,
-                            )
-                        }
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Button(
-                                onClick = { openPurchaseUrl(AppMeta.PURCHASE_URL_CN) },
-                                modifier = Modifier.weight(1f),
-                                shape = RoundedCornerShape(12.dp),
-                                colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = OnAccent),
-                            ) {
-                                Text(stringResource(R.string.license_buy_cn, AppMeta.EARLY_BIRD_PRICE_CN), maxLines = 1)
-                            }
-                            OutlinedButton(
-                                onClick = { openPurchaseUrl(AppMeta.PURCHASE_URL_GLOBAL) },
-                                modifier = Modifier.weight(1f),
-                                shape = RoundedCornerShape(12.dp),
-                            ) {
-                                Text(stringResource(R.string.license_buy_global, AppMeta.EARLY_BIRD_PRICE_GLOBAL), maxLines = 1)
-                            }
-                        }
-                        HorizontalDivider(color = PanelBorder)
-                        Text(
-                            stringResource(R.string.license_have_key),
-                            style = MaterialTheme.typography.labelMedium,
+                            stringResource(R.string.support_github_title),
+                            style = MaterialTheme.typography.bodyMedium,
                             color = TextPrimary,
                         )
-                        ScreenPortField(
-                            value = code,
-                            onValueChange = {
-                                code = it
-                                feedback = null
-                            },
-                            label = stringResource(R.string.license_key_label),
-                            placeholder = "GP1-...",
-                            modifier = Modifier.fillMaxWidth(),
-                            singleLine = false,
-                            minLines = 2,
+                        Text(
+                            stringResource(R.string.support_github_sub),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = TextTertiary,
                         )
-                        feedback?.let { msg ->
-                            Text(msg, style = MaterialTheme.typography.labelSmall, color = Danger)
-                        }
-                        Button(
-                            onClick = {
-                                when (val result = onActivate(code)) {
-                                    is ActivationResult.Success -> {
-                                        Toast.makeText(
-                                            context,
-                                            context.getString(R.string.license_activated_toast, AppMeta.APP_NAME),
-                                            Toast.LENGTH_LONG,
-                                        ).show()
-                                        onDismiss()
-                                    }
-                                    is ActivationResult.Invalid -> {
-                                        feedback = result.message
-                                    }
-                                }
-                            },
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(12.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = Success, contentColor = OnAccent),
-                        ) {
-                            Text(stringResource(R.string.license_activate_btn))
-                        }
                     }
+                    Icon(
+                        Icons.Rounded.KeyboardArrowRight,
+                        contentDescription = null,
+                        tint = TextTertiary,
+                        modifier = Modifier.size(18.dp),
+                    )
                 }
             }
         },

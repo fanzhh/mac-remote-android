@@ -34,14 +34,14 @@
     <h1>隐私政策（Privacy Policy）</h1>
     <div class="meta">生效日期 / Effective Date: 2026-12-09 · Contact: fanzhh@gmail.com</div>
 
-    <h2>一、核心原则（本地优先、零云端中转）</h2>
-    <p>GlassPort 是一款运行在您本机 Android 设备上的远程桌面客户端，直接连接您指定的 Mac 电脑（经局域网、Tailscale 或您自建的 SSH 隧道）。我们<strong>不运营任何屏幕画面或输入数据中转服务器</strong>，也<strong>不收集、不上传、不出售</strong>您的任何屏幕画面、按键记录、剪贴板内容或账号密码。</p>
+    <h2>一、核心原则（开源透明、本地优先、零云端中转）</h2>
+    <p>GlassPort 是一款基于 MIT 协议开源、运行在您本机 Android 设备上的远程桌面客户端，直接连接您指定的 Mac 电脑（经局域网、Tailscale 或您自建的 SSH 隧道）。我们<strong>不运营任何屏幕画面或输入数据中转服务器</strong>，也<strong>不收集、不上传、不出售</strong>您的任何屏幕画面、按键记录、剪贴板内容或账号密码。</p>
 
     <h2>二、本地存储的数据</h2>
     <ul>
       <li><strong>主机配置与凭据</strong>：您填写的 Mac 地址、账户名、登录密码、VNC 密码及 SSH 密钥均保存在您的手机本地；所有敏感凭据均通过 Android Keystore AES-GCM 硬件/系统级密钥加密存储，且应用已禁用系统云备份（<code>allowBackup=false</code>）。</li>
       <li><strong>SSH 主机指纹</strong>：采用首次使用即信任（TOFU）机制保存在本地，仅用于校验远程主机身份。</li>
-      <li><strong>试用与买断授权信息</strong>：首次成功连接时间戳与离线 Ed25519 激活码均加密保存在本地，用于判断 14 天试用状态或永久买断授权。</li>
+      <li><strong>界面偏好设置</strong>：语言选择、触控板与剪贴板同步开关等仅保存在手机本地。</li>
     </ul>
 
     <h2>三、权限用途说明</h2>
@@ -54,17 +54,17 @@
     <h2>四、诊断日志</h2>
     <p>应用内的「分享日志」功能仅记录不含用户隐私的连接耗时、帧率与协议状态（绝不记录您的密码、屏幕内容或输入的文字），仅在您主动点击分享时交由您选择的应用发送。</p>
 
-    <h2>五、第三方支付与联系我们</h2>
-    <p>若您通过面包多、爱发电、Lemon Squeezy 或 Google Play 购买买断授权，支付信息由对应支付平台处理，GlassPort 不会获取您的银行卡或支付账号信息。如有隐私相关疑问，请联系：<a href="mailto:fanzhh@gmail.com">fanzhh@gmail.com</a>。</p>
+    <h2>五、自愿赞助与联系我们</h2>
+    <p>若您通过 PayPal 等第三方平台自愿向作者打赏，支付信息由对应平台处理，GlassPort 应用本身不包含任何支付 SDK，也不会收集您的支付信息。如有疑问，请联系：<a href="mailto:fanzhh@gmail.com">fanzhh@gmail.com</a>。</p>
 
     <hr />
 
     <h2>English Summary</h2>
-    <p><strong>Local-First &amp; Zero Telemetry.</strong> GlassPort connects directly from your Android device to your Mac over your LAN, Tailscale, or SSH tunnel. We operate no cloud relay and collect zero screen contents, keystrokes, clipboard text, or credentials.</p>
+    <p><strong>Open Source, Local-First &amp; Zero Telemetry.</strong> GlassPort connects directly from your Android device to your Mac over your LAN, Tailscale, or SSH tunnel. We operate no cloud relay and collect zero screen contents, keystrokes, clipboard text, or credentials.</p>
     <ul>
-      <li><strong>On-device storage only:</strong> Passwords, SSH keys, trial timestamps, and offline Ed25519 license keys are encrypted locally using Android Keystore AES-GCM with system cloud backup disabled (<code>allowBackup=false</code>).</li>
+      <li><strong>On-device storage only:</strong> Passwords and SSH keys are encrypted locally using Android Keystore AES-GCM with system cloud backup disabled (<code>allowBackup=false</code>).</li>
       <li><strong>Optional permissions:</strong> Nearby Wi-Fi Devices / Location permission is requested solely when you manually scan for local Bonjour/mDNS Macs and is never used for tracking.</li>
-      <li><strong>Payments:</strong> Checkout is processed by third-party payment providers (e.g. Lemon Squeezy / Google Play). We never store your payment card details.</li>
+      <li><strong>Voluntary donations:</strong> Optional donations via PayPal are handled entirely by PayPal. GlassPort contains no payment SDKs, ads, or analytics.</li>
       <li><strong>Contact:</strong> <a href="mailto:fanzhh@gmail.com">fanzhh@gmail.com</a></li>
     </ul>
   </main>

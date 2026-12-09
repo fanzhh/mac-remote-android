@@ -4,7 +4,8 @@ All notable changes to **GlassPort** are documented in this file.
 
 - Package ID: `com.fanzhh.glassport`
 - Author: `fanzhh@gmail.com`
-- Licensing: 14-day full-feature trial + one-time lifetime license (proprietary)
+- License: MIT License (100% Free & Open Source)
+- Support (PayPal): `fanzhh@gmail.com`
 
 ## [0.1.0] - 2026-12-09
 
@@ -13,7 +14,8 @@ All notable changes to **GlassPort** are documented in this file.
 ### 品牌与发布工程
 - 正式命名为 **GlassPort**，配备全新磨砂玻璃传送门 Android 自适应图标（`mipmap-mdpi`～`xxxhdpi` + `512px`/`1024px` 高清资源）。
 - 正式启用包名 `com.fanzhh.glassport`、R8 Release 压缩与签名构建支持及 GitHub Actions 自动测试/发布工作流。
-- 新增 14 天全功能免费试用（首次成功连接 Mac 起算）与 Ed25519 离线买断激活机制（含本地发码 CLI 工具 `tools/keygen.sh`）。
+- 以 **MIT 协议完全免费开源**发布，移除试用限制与收费墙，在设置页内置自愿「请作者喝杯咖啡（PayPal）」支持与 GitHub 开源入口。
+- 新增 5 国语言国际化支持（English / 中文 / 日本語 / 한국어 / العربية RTL），自动跟随系统并支持应用内即时切换。
 - 设置页内置版本号、作者信息（`fanzhh@gmail.com`）与版本日志查看器。
 
 ### 交互与显示体验
