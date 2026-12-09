@@ -1026,16 +1026,33 @@ class RfbClient(
         }
     }
 
-    /** Sends multiple scroll wheel ticks (press + release pairs) in a single flushed packet. */
+    /** Sends multiple scroll wheel ticks in a single flushed packet. */
     internal fun sendScrollTicks(x: Int, y: Int, wheelMask: Int, ticks: Int) {
         if (width <= 0 || height <= 0 || ticks <= 0) return
         lastInteractionNanos = System.nanoTime()
         val px = x.coerceIn(0, width - 1)
         val py = y.coerceIn(0, height - 1)
         writeMessage {
-            repeat(ticks) {
-                writePointerEvent(px, py, wheelMask)
-                writePointerEvent(px, py, 0)
+            if (options.appleVirtualDisplay) {
+                val pointsPerTick = 36
+                val deltaY = when (wheelMask) {
+                    8 -> pointsPerTick * ticks
+                    16 -> -pointsPerTick * ticks
+                    else -> 0
+                }
+                val deltaX = when (wheelMask) {
+                    32 -> pointsPerTick * ticks
+                    64 -> -pointsPerTick * ticks
+                    else -> 0
+                }
+                if (deltaX != 0 || deltaY != 0) {
+                    writeAppleScrollWheel(deltaX, deltaY, px, py, continuous = true)
+                }
+            } else {
+                repeat(ticks) {
+                    writePointerEvent(px, py, wheelMask)
+                    writePointerEvent(px, py, 0)
+                }
             }
         }
     }

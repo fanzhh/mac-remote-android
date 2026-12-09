@@ -4,7 +4,7 @@ window.GLASSPORT_CONFIG = {
   apkSize: "5.4 MB",
   minAndroid: "Android 8.0+",
   // 官方正式签名 Release APK 直链（随站点托管在 Cloudflare Pages 全球 CDN）：
-  apkUrl: "downloads/glassport-0.1.0.apk?b=9",
+  apkUrl: "downloads/glassport-0.1.0.apk?b=10",
   // GitHub 开源仓库：
   githubUrl: "https://github.com/fanzhh/mac-remote-android",
   // PayPal 赞助（Buy Me a Coffee）：

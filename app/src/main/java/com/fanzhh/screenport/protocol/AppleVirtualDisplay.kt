@@ -5,6 +5,9 @@ import java.io.DataOutputStream
 internal const val APPLE_DISPLAY_LAYOUT = 0x451
 internal const val APPLE_DISPLAY_INFO = 0x44d
 internal const val APPLE_DISPLAY_CONFIGURATION = 0x1d
+internal const val APPLE_EVENT2 = 0x17
+internal const val APPLE_EVENT2_SCROLL_WHEEL = 11
+internal const val APPLE_SCROLL_FLAG_CONTINUOUS = 1 shl 1
 
 /** Apple RFB 003.889 wire format documented by the remotex project. */
 internal fun DataOutputStream.writeAppleDisplayConfiguration(
@@ -60,4 +63,46 @@ internal fun DataOutputStream.writeAppleUpdateArming(width: Int, height: Int) {
     writeShort(0)
     writeShort(width)
     writeShort(height)
+}
+
+/**
+ * Writes an Apple RFB 003.889 scroll-wheel message (`0x17` event2, kind 11, 58 bytes).
+ *
+ * `deltaYPoints` follows macOS CGEvent sign: positive scrolls UP, negative scrolls DOWN.
+ * Standard VNC PointerEvent wheel bits (8/16) are ignored by macOS in RFB 003.889 mode,
+ * so virtual-display sessions must use this message for vertical/horizontal scrolling.
+ */
+internal fun DataOutputStream.writeAppleScrollWheel(
+    deltaXPoints: Int,
+    deltaYPoints: Int,
+    x: Int,
+    y: Int,
+    continuous: Boolean = true,
+) {
+    val pointsPerLine = 10
+    val axes = intArrayOf(deltaXPoints, deltaYPoints, 0)
+    writeByte(APPLE_EVENT2)
+    writeByte(0)
+    writeShort(54) // body length
+    writeShort(1) // version
+    writeShort(APPLE_EVENT2_SCROLL_WHEEL)
+    for (points in axes) {
+        val lines = (points / pointsPerLine).coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
+        writeShort(lines)
+    }
+    for (points in axes) {
+        val fixed = (points.toLong() * 65536L / pointsPerLine.toLong())
+            .coerceIn(Int.MIN_VALUE.toLong(), Int.MAX_VALUE.toLong())
+            .toInt()
+        writeInt(fixed)
+    }
+    for (points in axes) {
+        writeInt(points)
+    }
+    writeInt(0) // scroll phase (none)
+    writeInt(0) // momentum phase (none)
+    writeInt(0) // scroll count
+    writeInt(if (continuous) APPLE_SCROLL_FLAG_CONTINUOUS else 0)
+    writeShort(x and 0xffff)
+    writeShort(y and 0xffff)
 }

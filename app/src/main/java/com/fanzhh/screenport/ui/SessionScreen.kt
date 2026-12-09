@@ -73,6 +73,7 @@ import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.TextFields
 import androidx.compose.material.icons.rounded.TouchApp
+import androidx.compose.material.icons.rounded.UnfoldMore
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.ZoomIn
@@ -389,6 +390,7 @@ fun SessionScreen(
     var exitConfirmVisible by remember { mutableStateOf(false) }
     var railPopup by remember { mutableStateOf<String?>(null) }
     var railExpanded by remember { mutableStateOf(false) }
+    var scrollBarOpen by remember { mutableStateOf(false) }
     var dockSize by remember { mutableStateOf(IntSize.Zero) }
     var sticky by remember { mutableStateOf(KeyModifiers()) }
     // Snapshot of the last pointed position, taken when the IME opens.
@@ -630,6 +632,10 @@ fun SessionScreen(
             railPopup = null
             return@BackHandler
         }
+        if (scrollBarOpen) {
+            scrollBarOpen = false
+            return@BackHandler
+        }
         if (railExpanded) {
             railExpanded = false
             return@BackHandler
@@ -841,19 +847,22 @@ fun SessionScreen(
             }
 
             if (!inPip && session.phase == SessionPhase.CONNECTED && !session.viewOnly && !keyboardVisible) {
-                EdgeScrollStrip(
-                    waitingForFrame = session.scrollWaitingForFrame,
-                    modifier = Modifier
-                        .align(Alignment.CenterStart)
-                        .windowInsetsPadding(WindowInsets.safeDrawing)
-                        .padding(start = 8.dp),
-                    onStep = { step ->
-                        railPopup = null
-                        railExpanded = false
-                        session.enqueueScrollStep(step)
-                    },
-                    onRelease = { session.cancelPendingScroll() },
-                )
+                if (scrollBarOpen) {
+                    EdgeScrollStrip(
+                        waitingForFrame = session.scrollWaitingForFrame,
+                        modifier = Modifier
+                            .align(Alignment.CenterEnd)
+                            .statusBarsPadding()
+                            .navigationBarsPadding()
+                            .padding(end = 60.dp),
+                        onStep = { step ->
+                            railPopup = null
+                            railExpanded = false
+                            session.enqueueScrollStep(step)
+                        },
+                        onRelease = { session.cancelPendingScroll() },
+                    )
+                }
                 BottomMouseButtons(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
@@ -1039,6 +1048,7 @@ fun SessionScreen(
                                 shortcutsVisible = false
                                 railPopup = null
                                 railExpanded = false
+                                scrollBarOpen = false
                                 if (keyboardVisible) {
                                     closeKeyboard()
                                 } else {
@@ -1046,6 +1056,17 @@ fun SessionScreen(
                                     keyboardVisible = true
                                 }
                             }
+                        },
+                    )
+                    RailIcon(
+                        icon = Icons.Rounded.UnfoldMore,
+                        contentDescription = stringResource(R.string.session_scroll_bar),
+                        active = scrollBarOpen,
+                        enabled = session.phase == SessionPhase.CONNECTED && !session.viewOnly && !keyboardVisible,
+                        onClick = {
+                            railPopup = null
+                            railExpanded = false
+                            scrollBarOpen = !scrollBarOpen
                         },
                     )
                     RailIcon(
@@ -1671,27 +1692,27 @@ private fun EdgeScrollStrip(
         onDispose { currentOnRelease() }
     }
 
-    val containerAlpha = if (dragging) 0.88f else 0.44f
+    val containerAlpha = if (dragging) 0.94f else 0.78f
     val borderColor = when {
-        dragging && waitingForFrame -> Warning.copy(alpha = 0.85f)
-        dragging -> Accent.copy(alpha = 0.78f)
-        else -> PanelBorder.copy(alpha = 0.42f)
+        dragging && waitingForFrame -> Warning.copy(alpha = 0.90f)
+        dragging -> Accent.copy(alpha = 0.85f)
+        else -> PanelBorder.copy(alpha = 0.65f)
     }
 
     Column(
         modifier = modifier
-            .width(36.dp)
-            .height(152.dp)
-            .clip(RoundedCornerShape(18.dp))
+            .width(42.dp)
+            .height(236.dp)
+            .clip(RoundedCornerShape(21.dp))
             .background(Panel.copy(alpha = containerAlpha))
-            .border(1.dp, borderColor, RoundedCornerShape(18.dp))
+            .border(1.dp, borderColor, RoundedCornerShape(21.dp))
             .semantics { contentDescription = scrollBarLabel },
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(34.dp)
+                .height(38.dp)
                 .clickable {
                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     currentOnStep(+1)
@@ -1701,8 +1722,8 @@ private fun EdgeScrollStrip(
             Icon(
                 Icons.Rounded.KeyboardArrowUp,
                 contentDescription = scrollUpLabel,
-                tint = if (dragging) TextPrimary else TextSecondary.copy(alpha = 0.85f),
-                modifier = Modifier.size(18.dp),
+                tint = if (dragging) TextPrimary else TextSecondary,
+                modifier = Modifier.size(20.dp),
             )
         }
 
@@ -1711,8 +1732,8 @@ private fun EdgeScrollStrip(
                 .fillMaxWidth()
                 .weight(1f)
                 .pointerInput(Unit) {
-                    val stepPx = 24.dp.toPx()
-                    val maxTravelPx = 26.dp.toPx()
+                    val stepPx = 22.dp.toPx()
+                    val maxTravelPx = 58.dp.toPx()
                     var dragAccumPx = 0f
                     detectVerticalDragGestures(
                         onDragStart = {
@@ -1756,36 +1777,36 @@ private fun EdgeScrollStrip(
                 },
             contentAlignment = Alignment.Center,
         ) {
-            // Subtle center guide rail
+            // Center guide rail
             Box(
                 modifier = Modifier
                     .width(3.dp)
-                    .height(52.dp)
+                    .height(124.dp)
                     .clip(RoundedCornerShape(2.dp))
-                    .background(PanelBorder.copy(alpha = if (dragging) 0.55f else 0.35f)),
+                    .background(PanelBorder.copy(alpha = if (dragging) 0.65f else 0.45f)),
             )
             // Draggable thumb pill
             Box(
                 modifier = Modifier
                     .offset { IntOffset(0, thumbOffsetPx.value.roundToInt()) }
-                    .width(26.dp)
-                    .height(34.dp)
-                    .clip(RoundedCornerShape(11.dp))
+                    .width(30.dp)
+                    .height(42.dp)
+                    .clip(RoundedCornerShape(13.dp))
                     .background(
                         when {
-                            dragging && waitingForFrame -> Warning.copy(alpha = 0.30f)
-                            dragging -> Accent.copy(alpha = 0.42f)
-                            else -> Panel.copy(alpha = 0.78f)
+                            dragging && waitingForFrame -> Warning.copy(alpha = 0.34f)
+                            dragging -> Accent.copy(alpha = 0.45f)
+                            else -> Panel.copy(alpha = 0.92f)
                         },
                     )
                     .border(
-                        1.dp,
+                        1.2.dp,
                         when {
                             dragging && waitingForFrame -> Warning
                             dragging -> Accent
-                            else -> PanelBorder.copy(alpha = 0.65f)
+                            else -> PanelBorder.copy(alpha = 0.80f)
                         },
-                        RoundedCornerShape(11.dp),
+                        RoundedCornerShape(13.dp),
                     ),
                 contentAlignment = Alignment.Center,
             ) {
@@ -1793,7 +1814,7 @@ private fun EdgeScrollStrip(
                     Icons.Rounded.DragIndicator,
                     contentDescription = null,
                     tint = if (dragging) TextPrimary else TextSecondary,
-                    modifier = Modifier.size(15.dp),
+                    modifier = Modifier.size(17.dp),
                 )
             }
         }
@@ -1801,7 +1822,7 @@ private fun EdgeScrollStrip(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(34.dp)
+                .height(38.dp)
                 .clickable {
                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     currentOnStep(-1)
@@ -1811,8 +1832,8 @@ private fun EdgeScrollStrip(
             Icon(
                 Icons.Rounded.KeyboardArrowDown,
                 contentDescription = scrollDownLabel,
-                tint = if (dragging) TextPrimary else TextSecondary.copy(alpha = 0.85f),
-                modifier = Modifier.size(18.dp),
+                tint = if (dragging) TextPrimary else TextSecondary,
+                modifier = Modifier.size(20.dp),
             )
         }
     }
