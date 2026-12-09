@@ -223,7 +223,7 @@
     <string name="err_nearby_unsupported">이 기기는 로컬 네트워크 검색을 지원하지 않습니다</string>
     <string name="err_nearby_code">검색을 시작할 수 없습니다 (오류 %1$d)</string>
     <string name="cl_1">GlassPort(com.fanzhh.glassport)로 정식 리브랜딩 및 새 어댑티브 아이콘 적용</string>
-    <string name="cl_2">완전 무료·오픈소스(MIT 라이선스), 선택적 커피 후원 링크 제공</string>
+    <string name="cl_2">완전 무료·오픈소스(MIT 라이선스) — 제한·광고·추적 없음</string>
     <string name="cl_3">스마트폰 비율 Mac 가상 디스플레이 + Retina 2x 기본 활성화 (미지원 시 자동 전환 및 원탭 전환)</string>
     <string name="cl_4">0.35초 길게 눌러 진동 드래그 및 전용 커서, 하단 마우스 좌/우 아이콘, 실제 커서 동기화, 입력창 자동 키보드 지원</string>
     <string name="cl_5">수정 키 + 소프트 키보드 단축키 연동, 키보드 바 ⌘V 스마트 붙여넣기 및 우클릭 아이콘, 5개 언어(영/중/일/한/아랍어) 지원</string>

@@ -819,35 +819,37 @@ private fun SettingsDialog(
                     .heightIn(max = 460.dp)
                     .verticalScroll(rememberScrollState()),
             ) {
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(AccentSoft)
-                        .clickable { onOpenSupport() }
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(Modifier.weight(1f)) {
-                        Text(
-                            text = stringResource(R.string.support_card_title),
-                            style = MaterialTheme.typography.titleSmall,
-                            color = Accent,
-                        )
-                        Text(
-                            text = stringResource(R.string.support_card_sub),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = TextSecondary,
+                if (AppMeta.SHOW_SUPPORT) {
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(AccentSoft)
+                            .clickable { onOpenSupport() }
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                text = stringResource(R.string.support_card_title),
+                                style = MaterialTheme.typography.titleSmall,
+                                color = Accent,
+                            )
+                            Text(
+                                text = stringResource(R.string.support_card_sub),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = TextSecondary,
+                            )
+                        }
+                        Icon(
+                            Icons.Rounded.KeyboardArrowRight,
+                            contentDescription = null,
+                            tint = TextTertiary,
+                            modifier = Modifier.size(18.dp),
                         )
                     }
-                    Icon(
-                        Icons.Rounded.KeyboardArrowRight,
-                        contentDescription = null,
-                        tint = TextTertiary,
-                        modifier = Modifier.size(18.dp),
-                    )
+                    Spacer(Modifier.height(10.dp))
                 }
-                Spacer(Modifier.height(10.dp))
                 Row(
                     Modifier
                         .fillMaxWidth()
@@ -916,6 +918,36 @@ private fun SettingsDialog(
                         Text(stringResource(R.string.settings_changelog_title), style = MaterialTheme.typography.bodyMedium, color = TextPrimary)
                         Text(
                             stringResource(R.string.settings_changelog_sub, AppMeta.VERSION_NAME),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = TextTertiary,
+                        )
+                    }
+                    Icon(
+                        Icons.Rounded.KeyboardArrowRight,
+                        contentDescription = null,
+                        tint = TextTertiary,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable {
+                            runCatching {
+                                context.startActivity(
+                                    Intent(Intent.ACTION_VIEW, Uri.parse(AppMeta.GITHUB_URL))
+                                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                                )
+                            }
+                        }
+                        .padding(vertical = 8.dp, horizontal = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(stringResource(R.string.support_github_title), style = MaterialTheme.typography.bodyMedium, color = TextPrimary)
+                        Text(
+                            stringResource(R.string.support_github_sub),
                             style = MaterialTheme.typography.labelSmall,
                             color = TextTertiary,
                         )

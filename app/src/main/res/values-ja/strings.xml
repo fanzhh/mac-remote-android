@@ -223,7 +223,7 @@
     <string name="err_nearby_unsupported">この端末はローカルネットワーク検出に対応していません</string>
     <string name="err_nearby_code">検出を開始できません（エラー %1$d）</string>
     <string name="cl_1">GlassPort（com.fanzhh.glassport）へ正式改名し、すりガラス調のアダプティブアイコンを採用</string>
-    <string name="cl_2">完全無料・オープンソース（MIT ライセンス）、任意のコーヒー支援リンク付き</string>
+    <string name="cl_2">完全無料・オープンソース（MIT ライセンス）— 制限・広告・トラッキングなし</string>
     <string name="cl_3">スマホ比率の Mac 仮想ディスプレイ＋Retina 2x を標準有効化（非対応時は自動フォールバック・セッション内切替対応）</string>
     <string name="cl_4">0.35 秒長押し振動ドラッグ＆専用カーソル、左右マウスボタンアイコン、実カーソル同期、入力欄での自動キーボード表示に対応</string>
     <string name="cl_5">修飾キー＋ソフトキーボード連携、キーボードバーに ⌘V 貼り付け＆右クリック搭載、英/中/日/韓/アラビア語の 5 言語対応</string>

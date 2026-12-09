@@ -13,7 +13,6 @@ GlassPort 是一个完全免费、MIT 开源的 Android 控 Mac 客户端：直�
 - Version: `0.1.0` (`versionCode = 1`, see [CHANGELOG.md](CHANGELOG.md))
 - License: **MIT License** (100% free & open source, no ads, no tracking)
 - Author: `fanzhh@gmail.com`
-- Support / Buy Me a Coffee: [☕ Buy Me a Coffee on Ko-fi](https://ko-fi.com/taikouli) (`ko-fi.com/taikouli`)
 - Min Android: Android 8.0 (API 26), Target API 35
 - Stack: Kotlin + Jetpack Compose (Material 3) + custom RFB client + sshj
 

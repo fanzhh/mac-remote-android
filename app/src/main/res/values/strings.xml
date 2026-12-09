@@ -223,7 +223,7 @@
     <string name="err_nearby_unsupported">Local network discovery is not supported on this device</string>
     <string name="err_nearby_code">Unable to start discovery (error %1$d)</string>
     <string name="cl_1">Rebranded to GlassPort (com.fanzhh.glassport) with new frosted-glass portal adaptive icon</string>
-    <string name="cl_2">100% free &amp; open source (MIT License) with optional Buy Me a Coffee support</string>
+    <string name="cl_2">100% free &amp; open source (MIT License) — no limits, no ads, no tracking</string>
     <string name="cl_3">Phone-fitted Mac Virtual Display + Retina HiDPI 2x enabled by default, with auto-fallback and one-tap switching</string>
     <string name="cl_4">Precision touchpad mode with 0.35s haptic long-press drag, drag cursor visual, mouse L/R icons, and auto-keyboard on text fields</string>
     <string name="cl_5">Full modifier combos (⌘/⌃/⌥ + soft keyboard keys), one-tap ⌘V smart paste &amp; right-click on keyboard dock, plus 5-language UI (EN/ZH/JA/KO/AR)</string>

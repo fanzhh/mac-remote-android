@@ -13,6 +13,8 @@ object AppMeta {
     const val SUPPORT_URL = "https://glassport.devlabsapp.com/#support"
     const val GITHUB_URL = "https://github.com/fanzhh/mac-remote-android"
     const val AUTHOR_EMAIL = "fanzhh@gmail.com"
+    /** Flip to true later when ready to surface voluntary support links. */
+    const val SHOW_SUPPORT = false
     const val KOFI_URL = "https://ko-fi.com/taikouli"
     const val KOFI_DISPLAY = "ko-fi.com/taikouli"
     const val PAYPAL_EMAIL = "fanzhh@gmail.com"

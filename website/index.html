@@ -519,7 +519,7 @@
       <nav class="nav-links">
         <a href="#features" data-i18n="navFeatures">核心特性</a>
         <a href="#setup" data-i18n="navSetup">3 步上手</a>
-        <a href="#support" data-i18n="navSupport">开源与赞助</a>
+        <a href="#support" data-i18n="navSupport">免费下载</a>
         <a href="#faq" data-i18n="navFaq">FAQ</a>
         <select class="lang-select" id="langSelect" aria-label="Language">
           <option value="zh">🇨🇳 中文</option>
@@ -693,18 +693,18 @@
 
     <section id="support">
       <div class="section-head">
-        <h2 data-i18n="supportTitle">完全免费开源 · 请作者喝杯咖啡 ☕</h2>
-        <p data-i18n="supportSub">GlassPort 采用 MIT 协议完全免费发布。如果它帮你省下了不少时间，欢迎自愿请我喝杯咖啡，或在 GitHub 点个 Star。</p>
+        <h2 data-i18n="supportTitle">完全免费 · MIT 开源</h2>
+        <p data-i18n="supportSub">GlassPort 采用 MIT 协议完全免费发布——无限制、无广告、无账号。欢迎下载试用，也欢迎去 GitHub 提反馈或点个 Star。</p>
       </div>
 
       <div class="pricing-box">
         <div>
           <span class="badge" style="margin-bottom:10px;" data-i18n="supportBadge">100% 免费 · MIT Open Source</span>
           <div class="price-tag" style="margin: 4px 0 8px;">
-            <span class="price-now" style="font-size: clamp(24px, 3vw, 32px);" data-i18n="supportHeadline">免费使用，自由自愿支持</span>
+            <span class="price-now" style="font-size: clamp(24px, 3vw, 32px);" data-i18n="supportHeadline">全部功能免费开放</span>
           </div>
           <p style="margin:0;color:var(--text-2);font-size:14px;" data-i18n="supportNote">
-            所有功能永久开放 · 零广告 · 零数据收集
+            零广告 · 零数据收集 · 零云端中转
           </p>
           <ul class="check-list">
             <li data-i18n="c1">Mac 独立虚拟显示器 + Retina HiDPI 2x 清晰模式</li>
@@ -719,19 +719,15 @@
           <a class="btn btn-primary" id="downloadBtn" href="#" data-i18n="downloadBtn">
             免费下载 GlassPort v0.1.0（5.4 MB）
           </a>
-          <a class="btn btn-secondary" id="kofiBtn" href="https://ko-fi.com/taikouli" target="_blank" rel="noopener" data-i18n="kofiBtn" style="border-color: rgba(36, 87, 207, 0.35); background: var(--accent-soft); color: var(--accent);">
-            ☕ 通过 Ko-fi 请作者喝杯咖啡
-          </a>
-          <button class="btn btn-secondary" id="copyPaypalBtn" type="button" data-i18n="copyPaypalBtn">
-            复制 PayPal 账号：fanzhh@gmail.com
-          </button>
+          <a class="btn btn-secondary" id="kofiBtn" href="#" target="_blank" rel="noopener" data-i18n="kofiBtn" style="display:none; border-color: rgba(36, 87, 207, 0.35); background: var(--accent-soft); color: var(--accent);"></a>
+          <button class="btn btn-secondary" id="copyPaypalBtn" type="button" data-i18n="copyPaypalBtn" style="display:none;"></button>
           <a class="btn btn-secondary" id="afdianBtn" href="#" target="_blank" rel="noopener" data-i18n="afdianBtn" style="display:none;"></a>
           <a class="btn btn-secondary" id="mianbaoduoBtn" href="#" target="_blank" rel="noopener" data-i18n="mianbaoduoBtn" style="display:none;"></a>
           <a class="btn btn-secondary" id="githubBtn" href="https://github.com/fanzhh/mac-remote-android" target="_blank" rel="noopener" data-i18n="githubBtn">
             ⭐ 前往 GitHub 查看源码 / 点 Star
           </a>
           <div class="guarantee" data-i18n="supportThanks">
-            💛 你的每一杯咖啡和每一个 Star / Issue 反馈，都在推动 GlassPort 变得更好。
+            ✦ 欢迎在 GitHub 提交 Issue、建议与 PR，一起把 GlassPort 做得更好用。
           </div>
         </div>
       </div>
@@ -758,8 +754,8 @@
         </details>
 
         <details class="faq">
-          <summary data-i18n="q4">GlassPort 真的完全免费开源吗？以后会收月费吗？</summary>
-          <p data-i18n="a4">是的。GlassPort 以 MIT 协议开源，所有核心功能全部免费且无使用时长限制，无广告、无数据采集。如果你觉得好用，可以通过本页的 PayPal 链接自愿请作者喝杯咖啡。</p>
+          <summary data-i18n="q4">GlassPort 真的完全免费开源吗？</summary>
+          <p data-i18n="a4">是的。GlassPort 以 MIT 协议完全免费开源，所有核心功能全部开放，无使用时长限制、无广告、无账号、无数据采集。</p>
         </details>
 
         <details class="faq">
@@ -878,33 +874,37 @@
         if (el) el.setAttribute("href", githubUrl);
       });
 
-      const kofiBtn = document.getElementById("kofiBtn");
-      if (kofiBtn && cfg.kofiUrl) {
-        kofiBtn.setAttribute("href", cfg.kofiUrl);
-      }
+      if (cfg.showSupport) {
+        const kofiBtn = document.getElementById("kofiBtn");
+        if (kofiBtn && cfg.kofiUrl) {
+          kofiBtn.setAttribute("href", cfg.kofiUrl);
+          kofiBtn.style.display = "inline-flex";
+        }
 
-      const copyPaypalBtn = document.getElementById("copyPaypalBtn");
-      if (copyPaypalBtn) {
-        copyPaypalBtn.addEventListener("click", () => {
-          const dict = dicts[currentLang] || dicts.en;
-          navigator.clipboard?.writeText(paypal);
-          copyPaypalBtn.textContent = format(dict.copiedPaypalBtn);
-          setTimeout(() => {
-            copyPaypalBtn.textContent = format(dict.copyPaypalBtn);
-          }, 1800);
+        const copyPaypalBtn = document.getElementById("copyPaypalBtn");
+        if (copyPaypalBtn && cfg.paypalEmail) {
+          copyPaypalBtn.style.display = "inline-flex";
+          copyPaypalBtn.addEventListener("click", () => {
+            const dict = dicts[currentLang] || dicts.en;
+            navigator.clipboard?.writeText(paypal);
+            copyPaypalBtn.textContent = format(dict.copiedPaypalBtn);
+            setTimeout(() => {
+              copyPaypalBtn.textContent = format(dict.copyPaypalBtn);
+            }, 1800);
+          });
+        }
+
+        [
+          ["afdianBtn", cfg.afdianUrl],
+          ["mianbaoduoBtn", cfg.mianbaoduoUrl],
+        ].forEach(([id, url]) => {
+          const el = document.getElementById(id);
+          if (el && url) {
+            el.setAttribute("href", url);
+            el.style.display = "inline-flex";
+          }
         });
       }
-
-      [
-        ["afdianBtn", cfg.afdianUrl],
-        ["mianbaoduoBtn", cfg.mianbaoduoUrl],
-      ].forEach(([id, url]) => {
-        const el = document.getElementById(id);
-        if (el && url) {
-          el.setAttribute("href", url);
-          el.style.display = "inline-flex";
-        }
-      });
     })();
   </script>
 </body>
