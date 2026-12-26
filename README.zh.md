@@ -8,6 +8,10 @@
 
 GlassPort 是一个完全免费、GPLv3 开源的 Android 控 Mac 客户端：直连 macOS 系统自带「屏幕共享」，Mac 端零安装，默认启用手机比例独立虚拟显示器与 Retina HiDPI 2x、触控板与底部鼠标左右键、双向剪贴板（默认关闭，手动开启）、免 SSH 直连（Tailscale/局域网）与 SSH 隧道、外接键盘、画中画及 5 国语言界面。
 
+<p align="center">
+  <img src="docs/media/glassport-virtual-display.jpg" alt="GlassPort virtual display fitted to the phone screen" width="360" />
+</p>
+
 - Website / Download: https://glassport.devlabsapp.com/
 - Package ID: `com.fanzhh.glassport`
 - Version: `0.1.1` (`versionCode = 2`, see [CHANGELOG.md](CHANGELOG.md))

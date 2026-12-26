@@ -8,7 +8,9 @@
 
 **100% free & open source (GPLv3)** Android client for macOS built-in Screen Sharing — **zero install on the Mac**, a phone-fitted **Apple Virtual Display with Retina HiDPI 2x** by default, precision touchpad with on-screen mouse L/R buttons, opt-in two-way clipboard sync (off by default), low-latency direct mode over LAN/Tailscale, SSH tunneling, hardware keyboard support, picture-in-picture, and a **5-language UI (English, 中文, 日本語, 한국어, العربية RTL)**.
 
-<!-- TODO: demo.gif — 15s demo: touchpad control + Chinese text input -->
+<p align="center">
+  <img src="docs/media/glassport-virtual-display.jpg" alt="GlassPort virtual display fitted to the phone screen" width="360" />
+</p>
 <!-- TODO: comparison image — plain VNC mirroring the Mac physical display (large black bars, tiny text) vs GlassPort virtual display + Retina 2x (fills the phone screen, sharp and tappable) -->
 
 - Website / Download: https://glassport.devlabsapp.com/
