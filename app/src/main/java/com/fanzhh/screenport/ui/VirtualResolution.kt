@@ -1,6 +1,7 @@
 package com.fanzhh.screenport.ui
 
 import androidx.compose.ui.unit.IntSize
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 internal data class VirtualResolution(
@@ -56,4 +57,26 @@ internal fun virtualResolutions(window: IntSize, hiDpi: Boolean = false): List<V
                 hiDpi = hiDpi,
             )
         }
+}
+
+/**
+ * Returns true when a 2x Retina virtual display request was rejected or clamped
+ * by macOS into a mismatched orientation/aspect ratio (e.g. tall portrait phone
+ * falling back to a 16:9 or 4:3 landscape desktop), so the client can
+ * automatically fall back to 1x to fit the phone screen.
+ */
+internal fun shouldFallbackFromHiDpi(
+    requested: IntSize,
+    hiDpi: Boolean,
+    actualWidth: Int,
+    actualHeight: Int,
+): Boolean {
+    if (!hiDpi) return false
+    if (requested.width <= 0 || requested.height <= 0 || actualWidth <= 0 || actualHeight <= 0) return false
+    val requestedPortrait = requested.height > requested.width
+    val actualPortrait = actualHeight > actualWidth
+    if (requestedPortrait != actualPortrait) return true
+    val requestedAspect = requested.width.toFloat() / requested.height.toFloat()
+    val actualAspect = actualWidth.toFloat() / actualHeight.toFloat()
+    return abs(actualAspect - requestedAspect) / requestedAspect > 0.25f
 }

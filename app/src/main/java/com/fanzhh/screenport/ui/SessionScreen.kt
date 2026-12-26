@@ -436,6 +436,12 @@ fun SessionScreen(
         try {
             session.resizeVirtualDisplay(key.first, key.second)
             lastResolutionTarget = key
+            if (key.second) {
+                delay(1_200)
+                if (shouldFallbackFromHiDpi(key.first, true, session.remoteWidth, session.remoteHeight)) {
+                    session.fallbackVirtualHiDpiTo1x()
+                }
+            }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: Exception) {

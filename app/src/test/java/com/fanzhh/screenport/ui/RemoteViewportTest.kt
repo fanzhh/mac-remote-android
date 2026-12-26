@@ -206,6 +206,14 @@ class RemoteViewportTest {
     }
 
     @Test
+    fun hiDpiAutoFallbackTriggersWhenMacReturnsLandscapeForPortraitRequest() {
+        assertTrue(shouldFallbackFromHiDpi(IntSize(1600, 3752), hiDpi = true, actualWidth = 1920, actualHeight = 1080))
+        assertTrue(shouldFallbackFromHiDpi(IntSize(1600, 3752), hiDpi = true, actualWidth = 1600, actualHeight = 1200))
+        assertFalse(shouldFallbackFromHiDpi(IntSize(1600, 3752), hiDpi = true, actualWidth = 1600, actualHeight = 3752))
+        assertFalse(shouldFallbackFromHiDpi(IntSize(1600, 3752), hiDpi = false, actualWidth = 1920, actualHeight = 1080))
+    }
+
+    @Test
     fun stickyModifiersMapSystemKeyboardCharsToShortcutKeysyms() {
         assertEquals('v'.code, resolveStickyShortcutKeysym('v', KeyModifiers(meta = true)))
         // Auto-capitalized first letter on Android keyboard still resolves to lowercase keysym

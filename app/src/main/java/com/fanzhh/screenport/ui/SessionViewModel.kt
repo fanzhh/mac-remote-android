@@ -566,6 +566,12 @@ class SessionViewModel(
         recordDiagnostic(if (enabled) "虚拟屏切换 Retina HiDPI 2x" else "虚拟屏切换标准 1x")
     }
 
+    fun fallbackVirtualHiDpiTo1x() {
+        if (!virtualHiDpi) return
+        recordDiagnostic("Mac 未接受当前比例的 2x 虚拟屏（实际 ${remoteWidth}×${remoteHeight}），自动切回标准 1x 适配手机屏幕")
+        selectVirtualHiDpi(false)
+    }
+
     fun selectPreferredZoom(zoom: Float) {
         val clamped = zoom.coerceIn(1.0f, 3.0f)
         if (abs(preferredZoom - clamped) < 0.01f) return
