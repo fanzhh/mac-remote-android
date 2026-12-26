@@ -4,75 +4,80 @@
 
 # GlassPort
 
-**100% Free & Open Source (GPLv3)** Android client for macOS built-in Screen Sharing — zero Mac server install, default phone-fitted **Apple Virtual Display + Retina HiDPI 2x**, precision touchpad & mouse L/R icons, silent two-way clipboard, low-latency LAN/Tailscale direct mode, and **5-language UI (English, 中文, 日本語, 한국어, العربية RTL)**.
+**[⬇ Download APK (GitHub Releases)](https://github.com/fanzhh/mac-remote-android/releases/latest)** · [中文文档](README.zh.md) · [Website](https://glassport.devlabsapp.com/)
 
-GlassPort 是一个完全免费、GPLv3 开源的 Android 控 Mac 客户端：直连 macOS 系统自带「屏幕共享」，Mac 端零安装，默认启用手机比例独立虚拟显示器与 Retina HiDPI 2x、触控板与底部鼠标左右键、无感双向剪贴板、免 SSH 直连（Tailscale/局域网）与 SSH 隧道、外接键盘、画中画及 5 国语言界面。
+**100% free & open source (GPLv3)** Android client for macOS built-in Screen Sharing — **zero install on the Mac**, a phone-fitted **Apple Virtual Display with Retina HiDPI 2x** by default, precision touchpad with on-screen mouse L/R buttons, opt-in two-way clipboard sync (off by default), low-latency direct mode over LAN/Tailscale, SSH tunneling, hardware keyboard support, picture-in-picture, and a **5-language UI (English, 中文, 日本語, 한국어, العربية RTL)**.
+
+<!-- TODO: demo.gif — 15s demo: touchpad control + Chinese text input -->
+<!-- TODO: comparison image — plain VNC mirroring the Mac physical display (large black bars, tiny text) vs GlassPort virtual display + Retina 2x (fills the phone screen, sharp and tappable) -->
 
 - Website / Download: https://glassport.devlabsapp.com/
 - Package ID: `com.fanzhh.glassport`
-- Version: `0.1.0` (`versionCode = 1`, see [CHANGELOG.md](CHANGELOG.md))
+- Version: `0.1.1` (`versionCode = 2`, see [CHANGELOG.md](CHANGELOG.md))
 - License: **GNU GPLv3** (100% free & open source, no ads, no tracking)
 - Author: `fanzhh@gmail.com`
 - Min Android: Android 8.0 (API 26), Target API 35
 - Stack: Kotlin + Jetpack Compose (Material 3) + custom RFB client + sshj
 
-## 功能
+> Early-stage software (v0.1.1). No audio, no file transfer yet. Compatibility reports across phone models, foldables, and macOS versions are very welcome as GitHub issues.
 
-| 能力 | 状态 | 说明 |
+## Features
+
+| Capability | Status | Notes |
 | --- | --- | --- |
-| macOS 屏幕共享（RFB/ARD） | 支持 | RFB 3.3 / 3.7 / 3.8；Raw、CopyRect、DesktopSize、ZRLE 编码 |
-| Apple 账户认证 | 支持 | 安全类型 30（DH + MD5 + AES-128-ECB），与 libvncclient 的 `HandleARDAuth` 线格式一致 |
-| VNC 密码认证 | 支持 | 经典 16 字节 DES challenge/response |
-| 无认证 | 支持 | 仅限明确允许的服务器 |
-| SSH 加密隧道 | 支持 | 密码 / 私钥认证，本地端口转发；主机指纹 TOFU 固定 |
-| Bonjour 自动发现 | 支持 | `_rfb._tcp.`，也支持手动输入地址 / 端口；启动时不自动扫描 |
-| 主机在线检测 | 支持 | 启动与手动刷新时并行 TCP 探测已存主机；不可达主机灰显，长按仍可打开配置 |
-| 触控板模式 | 支持 | 单指移动光标、轻点左键、双指点按右键、双指滚动、捏合缩放 |
-| 直接点按模式 | 支持 | 点击即远端点击，拖动即按下拖动；双指滚动 / 右键 |
-| 屏幕适配 / 缩放平移 | 支持 | 适合屏幕、放大、缩小；画布内手势平移 |
-| 屏幕键盘工具条 | 支持 | 调用系统输入法直接输入；键盘上方吸附条提供 ⌃⌥⌘⇧、Esc/Tab/方向/⌫/⏎、快捷键面板，可收起 |
-| 中文输入通道 | 支持 | 默认经 SSH 会话写 Mac 剪贴板；可为每台主机改用屏幕共享连接内的 RFB 剪贴板（实验） |
-| 外接硬件键盘 | 支持 | 完整键位映射、修饰键引用计数；不拦截系统级组合键 |
-| 文本输入（含中文） | 支持 | 系统输入法确认的文本直接送入 Mac 焦点；中文与表情整段粘贴，按设置选择通道 |
-| 剪贴板同步 | 支持 | 文本双向同步，可在会话中或设置中开关 |
-| 观察模式 | 支持 | 仅观看，不发送鼠标 / 键盘事件 |
-| 画中画（PiP） | 支持 | 离开应用自动进入（可关闭），也可手动进入 |
-| 保持屏幕常亮 / 沉浸式 | 支持 | 可在设置中开关 |
-| 多主机配置管理 | 支持 | 名称、地址、端口、认证方式、SSH、观察模式 |
-| 凭据加密存储 | 支持 | Android Keystore AES-GCM，`allowBackup=false` |
+| macOS Screen Sharing (RFB/ARD) | Supported | RFB 3.3 / 3.7 / 3.8; Raw, CopyRect, DesktopSize, ZRLE encodings |
+| Apple account authentication | Supported | Security type 30 (DH + MD5 + AES-128-ECB), wire-compatible with libvncclient's `HandleARDAuth` |
+| VNC password authentication | Supported | Classic 16-byte DES challenge/response |
+| No authentication | Supported | Only for servers that explicitly allow it |
+| SSH encrypted tunnel | Supported | Password / private-key auth, local port forwarding; host key pinned via TOFU |
+| Bonjour discovery | Supported | `_rfb._tcp.`; manual address/port also supported; no auto-scan on launch |
+| Host reachability check | Supported | Parallel TCP probe of saved hosts on launch and manual refresh; unreachable hosts are greyed out, long-press still opens their config |
+| Touchpad mode | Supported | One finger moves the cursor, tap = left click, two-finger tap = right click, two-finger scroll, pinch to zoom |
+| Direct touch mode | Supported | Tap where you want to click, drag to press-and-drag; two-finger scroll / right click |
+| Fit / zoom / pan | Supported | Fit to screen, zoom in/out, pan within the canvas |
+| On-screen keyboard toolbar | Supported | Type with your system IME; a bar above the keyboard offers ⌃⌥⌘⇧, Esc/Tab/arrows/⌫/⏎ and a shortcut panel; can be collapsed |
+| Chinese text input channel | Supported | By default sent via an SSH session writing the Mac clipboard; per-host option to use the in-connection RFB clipboard instead (experimental) |
+| Hardware keyboard | Supported | Full key mapping with modifier reference counting; system-level combos are not intercepted |
+| Text input (incl. Chinese) | Supported | Text committed by the IME goes straight to the Mac's focused field; Chinese and emoji are pasted as a whole via the configured channel |
+| Clipboard sync | Supported, **off by default** | Two-way text sync; enable it manually in-session or in Settings |
+| View-only mode | Supported | Watch without sending mouse/keyboard events |
+| Picture-in-picture | Supported | Enters automatically when leaving the app (can be disabled), or manually |
+| Keep screen on / immersive | Supported | Toggleable in Settings |
+| Multiple host profiles | Supported | Name, address, port, auth method, SSH, view-only |
+| Encrypted credential storage | Supported | Android Keystore AES-GCM, `allowBackup=false` |
 
-暂未实现：文件传输、云同步、快捷指令集成、Tailscale 目录、多显示器切换、音频、图片 / 文件剪贴板、外接鼠标按键与滚轮。
+Not yet implemented: file transfer, cloud sync, Shortcuts integration, Tailscale directory, multi-display switching, audio, image/file clipboard, external mouse buttons and wheel.
 
-## macOS 准备
+## Preparing your Mac
 
-1. 打开 **系统设置 → 通用 → 共享 → 屏幕共享**，开启并用 ⓘ 选择允许访问的用户。
-2. 使用“Mac 登录账户”认证时，用户名填该 Mac 的**本地账户短名称**，密码填登录密码。
-3. 使用“VNC 密码”时，在屏幕共享设置的“电脑设置”中勾选“VNC 显示器可以使用密码控制”并设置密码。
-4. 使用 SSH 隧道时，打开 **系统设置 → 通用 → 共享 → 远程登录**。
-5. 确保 Mac 防火墙允许“屏幕共享”和“远程登录”，手机与 Mac 处于同一局域网（或可路由的网络）。
+1. Open **System Settings → General → Sharing → Screen Sharing**, turn it on, and use ⓘ to choose which users may connect.
+2. For "Mac login account" authentication, use the Mac's **local account short name** as the username and the login password as the password.
+3. For "VNC password", tick "VNC viewers may control screen with password" under the Screen Sharing computer settings and set a password.
+4. For the SSH tunnel, also turn on **System Settings → General → Sharing → Remote Login**.
+5. Make sure the Mac firewall allows Screen Sharing and Remote Login, and that phone and Mac are on the same LAN (or a routable network).
 
-> macOS 的屏幕共享端口默认是 **5900/tcp**，SSH 默认是 **22/tcp**。
+> macOS Screen Sharing listens on **5900/tcp** by default; SSH on **22/tcp**.
 
-## 安装与构建
+## Install & build
 
-### 直接安装
+### Install directly
 
-前往 [Releases](../../releases) 下载最新签名 APK 安装，或使用 ADB：
+Download the latest signed APK from [Releases](../../releases), or install with ADB:
 
 ```bash
 adb install -r app/build/outputs/apk/release/app-release.apk
 ```
 
-### 从源码构建
+### Build from source
 
-要求：
+Requirements:
 
-- JDK 17 或更高（本项目在 JDK 21 下构建）
-- Android SDK Platform 35、Build-Tools 35.0.0
-- Gradle 由 wrapper 自动下载（8.10.2）
+- JDK 17 or newer (developed with JDK 21)
+- Android SDK Platform 35, Build-Tools 35.0.0
+- Gradle is fetched by the wrapper (8.10.2)
 
 ```bash
-# 在项目根目录创建 local.properties，指向本机 SDK
+# Create local.properties in the project root pointing at your SDK
 echo "sdk.dir=/path/to/Android/Sdk" > local.properties
 
 ./gradlew :app:testDebugUnitTest
@@ -80,9 +85,9 @@ echo "sdk.dir=/path/to/Android/Sdk" > local.properties
 ./gradlew :app:assembleRelease
 ```
 
-### Release 正式签名配置
+### Release signing
 
-在项目根目录创建 `keystore.properties`（已被 `.gitignore` 忽略，切勿提交到仓库）：
+Create `keystore.properties` in the project root (git-ignored; never commit it):
 
 ```properties
 storeFile=/absolute/path/to/glassport-release.jks
@@ -91,94 +96,95 @@ keyAlias=glassport
 keyPassword=your_key_password
 ```
 
-也可通过环境变量 `GLASSPORT_KEYSTORE_PATH`、`GLASSPORT_KEYSTORE_PASSWORD`、`GLASSPORT_KEY_ALIAS`、`GLASSPORT_KEY_PASSWORD` 传入（GitHub Actions 自动发布支持在仓库 Secrets 中配置 `GLASSPORT_KEYSTORE_BASE64` 及上述三个密码/别名）。
+Alternatively pass `GLASSPORT_KEYSTORE_PATH`, `GLASSPORT_KEYSTORE_PASSWORD`, `GLASSPORT_KEY_ALIAS`, `GLASSPORT_KEY_PASSWORD` as environment variables (GitHub Actions release builds read `GLASSPORT_KEYSTORE_BASE64` plus the three password/alias secrets from repository Secrets).
 
-产物：
-- Release（R8 压缩优化）：`app/build/outputs/apk/release/app-release.apk`
-- Debug：`app/build/outputs/apk/debug/app-debug.apk`
+Outputs:
+- Release (R8-minified): `app/build/outputs/apk/release/app-release.apk`
+- Debug: `app/build/outputs/apk/debug/app-debug.apk`
 
-## 使用
+## Usage
 
-1. 打开应用，首次进入“附近电脑”会请求“附近设备”（Android 13+）或“位置信息”（Android 12 及以下）权限，用于 Bonjour 发现。
-2. 在列表中点选 Mac，或点“添加电脑”手动填写地址 / 端口。
-3. 选择认证方式：
-   - **自动**：有 Mac 用户名和密码时优先 Apple 认证（类型 30），否则尝试 VNC 密码；
-   - **Mac 账户**：本地账户短名称 + 登录密码；
-   - **VNC 密码**：仅密码；
-   - **无认证**：服务器允许时。
-4. 需要跨公网或不受信任网络时，打开 **SSH 隧道**，填写 SSH 主机 / 端口 / 用户，并选择密码或私钥（支持从文件导入）。
-5. 连接后默认进入**触控板模式**，底部常驻半透明**鼠标左键 / 右键**（支持点按与按住拖拽），右侧常驻**系统键盘**按钮。展开右侧控制栏，可切换直接操作、观察模式、缩放、刷新或画中画。
-6. 先移动光标或点选 Mac 上的编辑区，再点击右侧常驻的系统键盘图标打开输入法。输入法确认的文本会直接送入 Mac 当前焦点；键盘上方出现控制键吸附条（Esc/Tab/方向/⌫/⏎ 与 ⌃⌥⌘⇧），可随时收起。空草稿状态下直接按输入法退格/回车也可透传至 Mac。默认即时发送，点“暂存”可先编辑整段草稿，再点“发送”。键盘弹出时，远程画面保持原比例平移，把最后一次点按的位置放到可视区中央；收起键盘后恢复。断线或发送失败时草稿会保留，重连后可继续编辑或发送。中文与表情默认经独立带外 SSH 剪贴板通道发送，也可在电脑配置的“中文输入通道”中改用 RFB 剪贴板（实验）。
+1. Open the app. The first time you enter "Nearby computers" it asks for the Nearby Wi-Fi devices permission (Android 13+) or Location (Android 12 and below) for Bonjour discovery.
+2. Tap a discovered Mac, or tap "Add computer" and enter address/port manually.
+3. Pick an authentication method:
+   - **Auto**: prefers Apple authentication (type 30) when a Mac username and password are present, otherwise tries the VNC password;
+   - **Mac account**: local account short name + login password;
+   - **VNC password**: password only;
+   - **None**: when the server allows it.
+4. For untrusted networks or the public internet, enable the **SSH tunnel**, fill in SSH host/port/user, and choose password or private key (importable from a file).
+5. Sessions start in **touchpad mode** by default, with translucent **mouse left/right buttons** pinned at the bottom (tap and press-drag both work) and a **system keyboard** button on the right. Expand the right control bar to switch to direct touch, view-only, zoom, refresh, or picture-in-picture.
+6. Move the cursor or tap a text field on the Mac first, then tap the keyboard button to open your IME. Committed text goes to the Mac's current focus; a control bar above the keyboard provides Esc/Tab/arrows/⌫/⏎ and ⌃⌥⌘⇧ and can be collapsed. With an empty draft, IME backspace/enter are passed through to the Mac. Text is sent immediately by default; tap "Stage" to compose a longer draft first, then "Send". When the keyboard opens, the remote picture pans at the same scale to center your last tap; closing it restores the view. Drafts survive disconnects and send failures. Chinese and emoji go through a separate out-of-band SSH clipboard channel by default; per host you can switch the "Chinese input channel" to the RFB clipboard (experimental).
 
-### 手机显示与连接速率
+### Phone display & connection rate
 
-远程画面会等比适配手机窗口。屏幕上的接收速率显示会话正在接收的数据量，静止画面下可能接近零。标准屏幕共享沿用 Mac 帧缓冲尺寸，手机端缩放只影响显示。
+The remote picture is letterboxed to fit the phone window. The receive-rate readout shows how much data the session is receiving; on a static screen it may approach zero. Standard Screen Sharing keeps the Mac's framebuffer size; phone-side zoom only affects display.
 
-**Mac 虚拟显示器（实验）**可单独调整远程会话的渲染尺寸与 Retina HiDPI 2x 清晰度，Mac 实体屏幕保留当前显示模式。使用 Mac 登录账户连接即可在电脑配置中独立开启虚拟显示器：局域网或 Tailscale（已 WireGuard 加密）下可关闭 SSH 免双重加密直连以进一步降低延迟；公网裸连请同时开启 SSH 隧道。默认从最低带宽档起步，并根据活跃画面在多档间动态调整，也支持在「显示与清晰度」弹窗中切换 **Retina HiDPI 2x** 与 **默认阅读放大倍率（1.0x / 1.6x / 2.0x）** 以改善直板手机文字密集问题。实际尺寸以 Mac 的协商结果为准。
+The **Mac virtual display (experimental)** lets a session render at its own size with Retina HiDPI 2x sharpness while the Mac's physical screen keeps its current mode. Connect with a Mac login account to enable it per host: on LAN or Tailscale (already WireGuard-encrypted) you can turn SSH off for direct mode and lower latency further; on the public internet, keep the SSH tunnel on. It starts at the lowest-bandwidth tier and adapts across tiers with screen activity; the "Display & sharpness" panel switches **Retina HiDPI 2x** and the **default reading zoom (1.0x / 1.6x / 2.0x)** to help with text-dense screens on slab phones. The actual size is whatever the Mac negotiates.
 
-### 网络与多地址
+### Networking & multiple addresses
 
-同一台 Mac 可以保存多条记录：在家里填局域网地址（如 `192.168.1.20:5900`），外出时填 Tailscale 地址（如 `100.x.y.z:5900`）或公网转发地址。应用在启动和手动刷新时会并行探测已存主机的端口，局域网地址约 0.8 秒、其他地址约 2.5 秒超时，并在主机行标出“在线 / 离线”。离线主机灰显、点击不会发起连接，长按仍可打开配置查看或修改；点在线的那条记录即可。
+Save the same Mac as multiple records: a LAN address at home (e.g. `192.168.1.20:5900`), a Tailscale address on the road (e.g. `100.x.y.z:5900`), or a public forwarded address. On launch and manual refresh the app probes saved hosts' ports in parallel (about 0.8 s timeout on LAN, 2.5 s elsewhere) and marks each host online/offline. Offline hosts are greyed out and tapping them does not connect; long-press still opens the config. Tap the record that is online.
 
-选择哪个地址由你决定，应用不会自动改写主机配置，也不会在启动时做 Bonjour 扫描。若手机与 Mac 之间只能经 Tailscale DERP 中继（没有直连路径），SSH 每次往返可能需要数秒甚至十几秒，画面帧间隔也会明显变长；这属于网络路径问题，不是应用逻辑。尽量让两端走同一局域网或有直连打洞的路径，延迟会显著下降。
+Which address to use is your call: the app never rewrites host configs and does not run Bonjour scans on launch. If phone and Mac can only meet through a Tailscale DERP relay (no direct path), each SSH round trip can take seconds and frame intervals grow accordingly — that is a network-path property, not app logic. A shared LAN or a direct hole-punched path cuts latency dramatically.
 
-### 手势
+### Gestures
 
-| 手势 | 触控板模式 | 直接操作模式 |
+| Gesture | Touchpad mode | Direct mode |
 | --- | --- | --- |
-| 单指移动 | 移动远端光标 | — |
-| 单指轻点 | 左键单击 | 在点击位置左键单击 |
-| 单指拖动 | — | 按下并拖动 |
-| 双指轻点 | 右键单击 | 右键单击 |
-| 双指滑动 | 适合屏幕时发送纵向滚轮，放大时平移画面 | 适合屏幕时发送纵向滚轮，放大时平移画面 |
-| 双指捏合 | 缩放画面 | 缩放画面 |
+| One-finger move | Move remote cursor | — |
+| One-finger tap | Left click | Left click at tap position |
+| One-finger drag | — | Press and drag |
+| Two-finger tap | Right click | Right click |
+| Two-finger swipe | Vertical scroll wheel when fitted; pan when zoomed | Vertical scroll wheel when fitted; pan when zoomed |
+| Pinch | Zoom picture | Zoom picture |
 
-## 安全说明
+## Security notes
 
-- 主机密码、SSH 密码、私钥和口令均通过 Android Keystore 中的 AES-GCM 密钥加密后写入本地配置；应用禁用了系统备份。
-- SSH 主机密钥采用 **TOFU（首次使用即信任）**：首次连接记录 SHA-256 指纹，之后不匹配会中止连接。若确实重装了 Mac，请在主页删除该电脑后重新添加，以重新信任新指纹。
-- 标准 RFB 协议本身不加密画面与输入（VNC 密码认证也只保护握手）。在公共 Wi-Fi 或公网上请务必开启 SSH 隧道。
-- Apple 认证（类型 30）保护凭据传输，但不加密后续会话，同样建议配合 SSH。
+- Host passwords, SSH passwords, private keys and passphrases are encrypted with an AES-GCM key in the Android Keystore before being written to local config; app backup is disabled.
+- SSH host keys use **TOFU (trust on first use)**: the SHA-256 fingerprint is recorded on first connection and a later mismatch aborts the connection. If you genuinely reinstalled macOS, delete the computer on the home screen and re-add it to trust the new fingerprint.
+- Plain RFB does not encrypt the picture or input (VNC password auth only protects the handshake). On public Wi-Fi or the internet, always enable the SSH tunnel.
+- Apple authentication (type 30) protects credential transport but not the subsequent session; SSH is still recommended.
+- Clipboard sync is **off by default**; turn it on manually only if you want text copied on one side to appear on the other.
 
-## 已知限制
+## Known limitations
 
-- 每个会话显示一个桌面。Mac 虚拟显示器为实验功能。
-- 未实现文件传输、云同步、快捷指令、Tailscale 目录。
-- 剪贴板仅同步文本，不同步图片或文件。
-- 无音频。
-- 未处理外接鼠标的按键 / 滚轮事件（外接键盘可用）。
-- v0.1.0 已在 Android 真机上验证通过 SSH 连接启用 Mac 登录账户认证的主机。
-- 画中画行为受 Android 系统版本与厂商定制影响。
-- 不支持自签名 TLS / 网关中转（本实现直接连接 RFB 或通过 SSH 隧道）。
+- One desktop per session. The Mac virtual display is experimental.
+- No file transfer, cloud sync, Shortcuts integration, or Tailscale directory.
+- Clipboard sync covers text only, not images or files, and is off by default.
+- No audio.
+- External mouse buttons/wheel are not handled (external keyboards work).
+- v0.1.0 was verified on a real Android device connecting over SSH to hosts using Mac login-account authentication.
+- Picture-in-picture behavior depends on Android version and vendor customization.
+- No self-signed TLS / gateway relay support (this implementation connects to RFB directly or through an SSH tunnel).
 
-## 项目结构
+## Project layout
 
 ```
 app/src/main/java/com/fanzhh/screenport/
-├── MainActivity.kt            # 入口、画中画生命周期
-├── data/                      # 主机配置、Keystore 加密存储
-├── net/                       # RFB / SSH 传输、Bonjour 发现
-├── protocol/                  # RFB 客户端、ZRLE、VNC DES、X11 keysym
-└── ui/                        # Compose：主页、编辑器、会话、设置
+├── MainActivity.kt            # Entry point, PiP lifecycle
+├── data/                      # Host profiles, Keystore-encrypted storage
+├── net/                       # RFB / SSH transports, Bonjour discovery
+├── protocol/                  # RFB client, ZRLE, VNC DES, X11 keysyms
+└── ui/                        # Compose: home, editor, session, settings
 ```
 
-协议测试位于 `app/src/test/java/com/fanzhh/screenport/protocol/`，覆盖：
+Protocol tests live in `app/src/test/java/com/fanzhh/screenport/protocol/` and cover:
 
-- RFB 3.8 握手 / 认证 / SetPixelFormat / 帧更新（含 Raw、CopyRect、DesktopSize）
-- Apple ARD 认证（DH、MD5、AES-128-ECB、用户名密码布局）
+- RFB 3.8 handshake / auth / SetPixelFormat / frame updates (Raw, CopyRect, DesktopSize)
+- Apple ARD authentication (DH, MD5, AES-128-ECB, username/password layout)
 - ZRLE solid / raw / packed palette / plain RLE / palette RLE
 - VNC DES challenge/response
-- X11 keysym 映射
+- X11 keysym mapping
 
-## 参考
+## References
 
 - RFC 6143 — The Remote Framebuffer Protocol: https://www.rfc-editor.org/rfc/rfc6143.html
-- LibVNC `HandleARDAuth`（Apple 认证线格式）: https://github.com/LibVNC/libvncserver/blob/master/src/libvncclient/rfbclient.c
-- LibVNC DH / MD5 / AES 实现: https://github.com/LibVNC/libvncserver/blob/master/src/common/crypto_openssl.c
-- sshj（SSH 客户端）: https://github.com/hierynomus/sshj
+- LibVNC `HandleARDAuth` (Apple auth wire format): https://github.com/LibVNC/libvncserver/blob/master/src/libvncclient/rfbclient.c
+- LibVNC DH / MD5 / AES implementation: https://github.com/LibVNC/libvncserver/blob/master/src/common/crypto_openssl.c
+- sshj (SSH client): https://github.com/hierynomus/sshj
 - Android Network Service Discovery: https://developer.android.com/develop/connectivity/wifi/use-nsd
-- Android 13 附近 Wi-Fi 设备权限: https://developer.android.com/about/versions/13/features/nearby-wifi-devices-permission
+- Android 13 nearby Wi-Fi devices permission: https://developer.android.com/about/versions/13/features/nearby-wifi-devices-permission
 
-## 许可
+## License
 
-Copyright © 2026 fanzhh（`fanzhh@gmail.com`）。依据 GNU GPLv3 协议开源，详见 [LICENSE](LICENSE)。macOS、Apple Remote Desktop 为 Apple Inc. 的商标。
+Copyright © 2026 fanzhh (`fanzhh@gmail.com`). Open source under the GNU GPLv3; see [LICENSE](LICENSE). macOS and Apple Remote Desktop are trademarks of Apple Inc.

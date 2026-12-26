@@ -1,0 +1,20 @@
+GlassPort is a free and open-source (GPLv3) Android client for the Screen Sharing built into macOS. Nothing to install on the Mac: turn on System Settings, General, Sharing, Screen Sharing, and connect from your phone.
+
+Why another remote desktop app? Free VNC clients usually mirror the Mac's physical display, so on a phone you get large black bars and text too small to tap. GlassPort instead asks macOS for a separate Apple Virtual Display fitted to your phone's aspect ratio, with Retina HiDPI 2x rendering, so the desktop fills the screen and stays sharp. The Mac's own display keeps its current mode, and disconnecting restores everything.
+
+Features:
+- Apple account authentication (security type 30), VNC password, or no-auth where the server allows it
+- Phone-fitted Apple Virtual Display with Retina HiDPI 2x and reading zoom (1.0x / 1.6x / 2.0x)
+- Precision touchpad mode and direct-touch mode, pinch zoom, two-finger scroll and right click
+- On-screen mouse left/right buttons and a keyboard toolbar (Esc, Tab, arrows, Command/Option/Control/Shift)
+- Chinese and emoji text input via your system IME
+- Hardware keyboard support, picture-in-picture, keep-screen-on, view-only mode
+- Bonjour discovery of nearby Macs, plus manual addresses for LAN, Tailscale, or forwarded ports
+- Optional SSH tunnel (password or private key) with host-key pinning, for use beyond trusted networks
+- Two-way text clipboard sync, off by default and enabled only when you turn it on
+- Credentials encrypted with the Android Keystore; no ads, no tracking, no account
+- UI in English, Chinese, Japanese, Korean, and Arabic (RTL)
+
+Honest limitations: this is an early release (v0.1.1). There is no audio and no file transfer yet, clipboard sync covers text only, and the virtual display is experimental. Plain RFB does not encrypt the session, so use the SSH tunnel on public Wi-Fi or the internet; on LAN or Tailscale direct mode keeps latency lowest.
+
+Source code and issues: https://github.com/fanzhh/mac-remote-android

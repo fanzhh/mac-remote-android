@@ -41,12 +41,19 @@ jobs:
           java -cp "app/build/tmp/kotlin-classes/debug:$KOTLIN_STDLIB" tests/AppleDisplayFramesE2e.java
 
       - name: Decode Release Keystore (when secrets are configured)
-        if: ${{ secrets.GLASSPORT_KEYSTORE_BASE64 != '' }}
         env:
           GLASSPORT_KEYSTORE_BASE64: ${{ secrets.GLASSPORT_KEYSTORE_BASE64 }}
         run: |
-          printf '%s' "$GLASSPORT_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/release.jks"
-          echo "GLASSPORT_KEYSTORE_PATH=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
+          if [ -n "$GLASSPORT_KEYSTORE_BASE64" ]; then
+            printf '%s' "$GLASSPORT_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/release.jks"
+            echo "GLASSPORT_KEYSTORE_PATH=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
+            echo "Release signing keystore decoded."
+          elif [ "${GITHUB_REF#refs/tags/}" != "$GITHUB_REF" ]; then
+            echo "::error::Tag release requires the GLASSPORT_KEYSTORE_BASE64 secret; refusing to publish an unsigned APK."
+            exit 1
+          else
+            echo "No release signing secret configured; building unsigned release APK for CI verification only."
+          fi
 
       - name: Build Release APK (R8 minified)
         env:
@@ -54,6 +61,20 @@ jobs:
           GLASSPORT_KEY_ALIAS: ${{ secrets.GLASSPORT_KEY_ALIAS }}
           GLASSPORT_KEY_PASSWORD: ${{ secrets.GLASSPORT_KEY_PASSWORD }}
         run: ./gradlew :app:assembleRelease
+
+      - name: Verify signature and name release APK (tag builds)
+        run: |
+          cd app/build/outputs/apk/release
+          ls -l
+          if [ "${GITHUB_REF#refs/tags/}" != "$GITHUB_REF" ]; then
+            if [ ! -f app-release.apk ]; then
+              echo "::error::Signed app-release.apk was not produced; check signing secrets."
+              exit 1
+            fi
+            APKSIGNER=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)
+            "$APKSIGNER" verify --print-certs app-release.apk
+            mv app-release.apk "glassport-${GITHUB_REF_NAME#v}-release.apk"
+          fi
 
       - name: Upload APK artifacts
         uses: actions/upload-artifact@v4

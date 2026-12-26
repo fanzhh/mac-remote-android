@@ -1,0 +1,1 @@
+v0.1.1: Security hardening (SSH private keys no longer touch disk, credential encryption failures now surface instead of failing silently), clipboard sync is now off by default, error messages localized in all 5 UI languages, Retina HiDPI 2x virtual display by default, and a tightened CI/release pipeline. Still early: no audio, no file transfer yet.

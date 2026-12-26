@@ -1,0 +1,1 @@
+Android 控 Mac：虚拟屏铺满竖屏，Mac 端零安装，GPLv3 开源
