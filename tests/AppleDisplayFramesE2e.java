@@ -288,6 +288,7 @@ class AppleDisplayFramesE2e {
         public void onAuthenticated(String method) {}
         public void onResize(int width, int height) {}
         public void onClipboard(String text) {}
+        public void onCursor(RemoteCursor cursor) {}
         public void onBell() {}
     }
 }

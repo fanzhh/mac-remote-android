@@ -3,8 +3,16 @@ package com.fanzhh.screenport.data
 import com.fanzhh.screenport.I18n
 import com.fanzhh.screenport.R
 import com.fanzhh.screenport.protocol.AuthMode
-import com.fanzhh.screenport.ui.QualityMode
+import com.fanzhh.screenport.protocol.RfbPixelFormat
 import java.util.UUID
+
+enum class QualityMode(val labelRes: Int, private val fallbackLabel: String, val fixedFormat: RfbPixelFormat?) {
+    AUTO(R.string.quality_auto, "Auto (Recommended)", null),
+    HIGH(R.string.quality_high, "High (32-bit)", RfbPixelFormat.TRUE_COLOR_32),
+    BALANCED(R.string.quality_balanced, "Smooth (16-bit)", RfbPixelFormat.RGB565_16);
+
+    val label: String get() = I18n.t(labelRes, fallbackLabel)
+}
 
 enum class SshAuth { PASSWORD, PRIVATE_KEY }
 
@@ -82,7 +90,7 @@ data class HostProfile(
 }
 
 data class AppSettings(
-    val clipboardSync: Boolean = true,
+    val clipboardSync: Boolean = false,
     val pictureInPicture: Boolean = true,
     val keepScreenOn: Boolean = true,
     val autoKeyboardOnText: Boolean = true,

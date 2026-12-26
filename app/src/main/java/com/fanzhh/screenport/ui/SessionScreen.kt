@@ -156,6 +156,7 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import com.fanzhh.screenport.R
 import com.fanzhh.screenport.protocol.AuthMode
+import com.fanzhh.screenport.data.QualityMode
 import com.fanzhh.screenport.data.SessionMode
 import com.fanzhh.screenport.protocol.KeyModifiers
 import com.fanzhh.screenport.protocol.RemoteCursorKind

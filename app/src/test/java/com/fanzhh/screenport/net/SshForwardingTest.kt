@@ -2,7 +2,7 @@ package com.fanzhh.screenport.net
 
 import com.fanzhh.screenport.data.HostProfile
 import com.fanzhh.screenport.protocol.RfbPixelFormat
-import com.fanzhh.screenport.ui.QualityMode
+import com.fanzhh.screenport.data.QualityMode
 import com.fanzhh.screenport.ui.initialPixelFormatFor
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals

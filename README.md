@@ -147,7 +147,7 @@ keyPassword=your_key_password
 - 剪贴板仅同步文本，不同步图片或文件。
 - 无音频。
 - 未处理外接鼠标的按键 / 滚轮事件（外接键盘可用）。
-- 1.0.7 已在 Android 真机上验证通过 SSH 连接两台启用 Mac 登录账户认证的主机。
+- v0.1.0 已在 Android 真机上验证通过 SSH 连接启用 Mac 登录账户认证的主机。
 - 画中画行为受 Android 系统版本与厂商定制影响。
 - 不支持自签名 TLS / 网关中转（本实现直接连接 RFB 或通过 SSH 隧道）。
 
@@ -181,4 +181,4 @@ app/src/main/java/com/fanzhh/screenport/
 
 ## 许可
 
-Copyright © 2026 fanzhh（`fanzhh@gmail.com`）。保留所有权利，详见 [LICENSE](LICENSE)。macOS、Apple Remote Desktop 为 Apple Inc. 的商标。
+Copyright © 2026 fanzhh（`fanzhh@gmail.com`）。依据 GNU GPLv3 协议开源，详见 [LICENSE](LICENSE)。macOS、Apple Remote Desktop 为 Apple Inc. 的商标。

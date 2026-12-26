@@ -2,7 +2,6 @@ package com.fanzhh.screenport.data
 
 import android.content.Context
 import com.fanzhh.screenport.protocol.AuthMode
-import com.fanzhh.screenport.ui.QualityMode
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -61,7 +60,7 @@ class ProfileStore(context: Context) {
 
     fun loadSettings(): AppSettings {
         return AppSettings(
-            clipboardSync = prefs.getBoolean(KEY_CLIPBOARD, true),
+            clipboardSync = prefs.getBoolean(KEY_CLIPBOARD, false),
             pictureInPicture = prefs.getBoolean(KEY_PIP, true),
             keepScreenOn = prefs.getBoolean(KEY_KEEP_AWAKE, true),
             autoKeyboardOnText = prefs.getBoolean(KEY_AUTO_KEYBOARD, true),
@@ -83,6 +82,10 @@ class ProfileStore(context: Context) {
 
     fun saveSshHostKeyFingerprint(host: String, port: Int, fingerprint: String) {
         prefs.edit().putString(hostKeyName(host, port), fingerprint).apply()
+    }
+
+    fun clearSshHostKeyFingerprint(host: String, port: Int) {
+        prefs.edit().remove(hostKeyName(host, port)).apply()
     }
 
     private fun hostKeyName(host: String, port: Int): String {

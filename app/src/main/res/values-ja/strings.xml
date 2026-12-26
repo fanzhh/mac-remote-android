@@ -263,4 +263,14 @@
     <string name="session_scroll_bar">縦スクロールバー</string>
     <string name="session_scroll_up">上にスクロール</string>
     <string name="session_scroll_down">下にスクロール</string>
+    <string name="err_rfb_screen_too_large">リモート画面（%1$s）が端末のデコード・メモリ上限を超えています。</string>
+    <string name="err_rfb_virtual_unsupported">この Mac は仮想ディスプレイ構成に対応していません。macOS バージョンとアカウント認証を確認してください。</string>
+    <string name="err_rfb_protocol_error">リモートデスクトップのプロトコルエラー（%1$s）。</string>
+    <string name="err_clip_not_ready">セッションの準備ができていないため、クリップボードを同期できません。</string>
+    <string name="err_clip_empty_phone">スマホのクリップボードが空か、フォーカスがありません。</string>
+    <string name="err_clip_too_long">クリップボードの内容が大きすぎます（256 KB 超）。</string>
+    <string name="err_clip_empty_mac">Mac のクリップボードが空です。</string>
+    <string name="err_clip_mac_not_text">Mac からテキスト形式のクリップボードが返されませんでした。</string>
+    <string name="err_clip_no_mac_text">Mac のクリップボードをまだ受信していません（先に Mac でテキストをコピーしてください）。</string>
+    <string name="err_clip_sync_failed">クリップボードの同期に失敗しました。</string>
 </resources>

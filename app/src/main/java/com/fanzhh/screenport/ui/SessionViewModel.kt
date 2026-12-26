@@ -22,6 +22,7 @@ import com.fanzhh.screenport.data.AppSettings
 import com.fanzhh.screenport.data.ChinesePasteChannel
 import com.fanzhh.screenport.data.HostProfile
 import com.fanzhh.screenport.data.ProfileStore
+import com.fanzhh.screenport.data.QualityMode
 import com.fanzhh.screenport.data.SessionMode
 import com.fanzhh.screenport.net.createTransport
 import com.fanzhh.screenport.net.isLanHost
@@ -69,14 +70,6 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 
 enum class SessionPhase { CONNECTING, CONNECTED, ERROR, CLOSED }
-
-enum class QualityMode(val labelRes: Int, private val fallbackLabel: String, val fixedFormat: RfbPixelFormat?) {
-    AUTO(R.string.quality_auto, "Auto (Recommended)", null),
-    HIGH(R.string.quality_high, "High (32-bit)", RfbPixelFormat.TRUE_COLOR_32),
-    BALANCED(R.string.quality_balanced, "Smooth (16-bit)", RfbPixelFormat.RGB565_16);
-
-    val label: String get() = I18n.t(labelRes, fallbackLabel)
-}
 
 internal fun initialPixelFormatFor(mode: QualityMode, lanHost: Boolean): RfbPixelFormat =
     mode.fixedFormat ?: if (lanHost) RfbPixelFormat.TRUE_COLOR_32 else RfbPixelFormat.RGB565_16
@@ -1074,7 +1067,7 @@ class SessionViewModel(
         clipboardState.clearPendingLocalWrite()
         clipboardPollJob?.cancel()
         clipboardPollJob = null
-        pendingRemotePullCallback?.invoke("会话已断开")
+        pendingRemotePullCallback?.invoke(I18n.t(R.string.session_text_disconnected, "Disconnected. Draft kept."))
         pendingRemotePullCallback = null
         synchronized(motionLock) { pendingMotion = null }
         if (!inputExecutor.isShutdown) {
@@ -1111,7 +1104,7 @@ class SessionViewModel(
         clipboardState.clearPendingLocalWrite()
         clipboardPollJob?.cancel()
         clipboardPollJob = null
-        pendingRemotePullCallback?.invoke("会话已断开")
+        pendingRemotePullCallback?.invoke(I18n.t(R.string.session_text_disconnected, "Disconnected. Draft kept."))
         pendingRemotePullCallback = null
         synchronized(motionLock) { pendingMotion = null }
         synchronized(bitmapLock) {
@@ -1184,7 +1177,13 @@ class SessionViewModel(
                 val code = message.substringAfter("认证失败（错误码 ").substringBefore("）").toIntOrNull() ?: 1
                 I18n.t(R.string.err_rfb_auth_failed, "Authentication failed (code %1\$d).", code)
             }
-            else -> message
+            message.startsWith("远程屏幕过大（") -> {
+                val dims = message.substringAfter("远程屏幕过大（").substringBefore("）").ifBlank { "?" }
+                I18n.t(R.string.err_rfb_screen_too_large, "Remote screen (%1\$s) exceeds device decoding or memory capacity.", dims)
+            }
+            message.contains("虚拟显示器") ->
+                I18n.t(R.string.err_rfb_virtual_unsupported, "This Mac does not support virtual display configuration. Check macOS version and account login.")
+            else -> I18n.t(R.string.err_rfb_protocol_error, "Remote desktop protocol error (%1\$s).", message)
         }
     }
 
@@ -1351,16 +1350,16 @@ class SessionViewModel(
      */
     fun syncLocalClipboard(force: Boolean = false, onResult: ((String?) -> Unit)? = null) {
         if ((!clipboardSync && !force) || viewOnly || phase != SessionPhase.CONNECTED) {
-            onResult?.invoke("当前无法同步剪贴板")
+            onResult?.invoke(I18n.t(R.string.err_clip_not_ready, "Session is not ready to sync clipboard."))
             return
         }
         val snapshot = readLocalClipSnapshot()
         if (snapshot == null || snapshot.text.isBlank()) {
-            onResult?.invoke("手机剪贴板为空，或系统尚未授予剪贴板焦点")
+            onResult?.invoke(I18n.t(R.string.err_clip_empty_phone, "Phone clipboard is empty or clipboard access is not focused yet."))
             return
         }
         if (snapshot.text.length > 256 * 1024) {
-            onResult?.invoke("剪贴板内容过长（超过 256 KB）")
+            onResult?.invoke(I18n.t(R.string.err_clip_too_long, "Clipboard content is too large (over 256 KB)."))
             return
         }
         if (!clipboardState.shouldPushLocal(snapshot, force)) {
@@ -1373,16 +1372,16 @@ class SessionViewModel(
     /** Syncs the phone's current clipboard to the Mac and immediately sends ⌘V. */
     fun pasteLocalClipboardToMac(onResult: (String?) -> Unit) {
         if (viewOnly || phase != SessionPhase.CONNECTED) {
-            onResult("当前无法粘贴")
+            onResult(I18n.t(R.string.err_clip_not_ready, "Session is not ready to sync clipboard."))
             return
         }
         val snapshot = readLocalClipSnapshot()
         if (snapshot == null || snapshot.text.isBlank()) {
-            onResult("手机剪贴板为空")
+            onResult(I18n.t(R.string.err_clip_empty_phone, "Phone clipboard is empty or clipboard access is not focused yet."))
             return
         }
         if (snapshot.text.length > 256 * 1024) {
-            onResult("剪贴板内容过长（超过 256 KB）")
+            onResult(I18n.t(R.string.err_clip_too_long, "Clipboard content is too large (over 256 KB)."))
             return
         }
         clipboardState.shouldPushLocal(snapshot, force = true)
@@ -1413,7 +1412,7 @@ class SessionViewModel(
         onResult: ((String?) -> Unit)?,
     ) {
         val client = rfb ?: run {
-            onResult?.invoke("会话尚未就绪")
+            onResult?.invoke(I18n.t(R.string.err_clip_not_ready, "Session is not ready to sync clipboard."))
             return
         }
         val connection = connectionId
@@ -1424,12 +1423,12 @@ class SessionViewModel(
         lastRemoteClipboard = text
         if (useSsh) {
             if (clipboardExecutor.isShutdown) {
-                onResult?.invoke("会话已断开")
+                onResult?.invoke(I18n.t(R.string.session_text_disconnected, "Disconnected. Draft kept."))
                 return
             }
             clipboardExecutor.execute {
                 if (connection != connectionId || rfb !== client) {
-                    postForConnection(connection) { onResult?.invoke("会话已断开") }
+                    postForConnection(connection) { onResult?.invoke(I18n.t(R.string.session_text_disconnected, "Disconnected. Draft kept.")) }
                     return@execute
                 }
                 val started = System.nanoTime()
@@ -1443,7 +1442,7 @@ class SessionViewModel(
                     try {
                         client.sendClientCutText(text)
                     } catch (rfbFailure: IOException) {
-                        failureMsg = rfbFailure.message ?: "剪贴板同步失败"
+                        failureMsg = rfbFailure.message ?: I18n.t(R.string.err_clip_sync_failed, "Clipboard sync failed.")
                     }
                 }
                 val elapsedMs = (System.nanoTime() - started) / 1_000_000
@@ -1506,14 +1505,14 @@ class SessionViewModel(
     ) {
         val client = rfb
         if (client == null || phase != SessionPhase.CONNECTED) {
-            onResult?.invoke("会话尚未就绪")
+            onResult?.invoke(I18n.t(R.string.err_clip_not_ready, "Session is not ready to sync clipboard."))
             return
         }
         val connection = connectionId
         val ssh = transport as? SshTransport
         if (ssh != null) {
             if (clipboardExecutor.isShutdown) {
-                onResult?.invoke("会话已断开")
+                onResult?.invoke(I18n.t(R.string.session_text_disconnected, "Disconnected. Draft kept."))
                 return
             }
             if (silent && !clipboardPollInFlight.compareAndSet(false, true)) return
@@ -1521,13 +1520,13 @@ class SessionViewModel(
             clipboardExecutor.execute {
                 try {
                     if (connection != connectionId || rfb !== client) {
-                        postForConnection(connection) { onResult?.invoke("会话已断开") }
+                        postForConnection(connection) { onResult?.invoke(I18n.t(R.string.session_text_disconnected, "Disconnected. Draft kept.")) }
                         return@execute
                     }
                     val text = ssh.readTextFromMac()
                     postForConnection(connection) {
                         if (text.isEmpty()) {
-                            if (!silent) onResult?.invoke("Mac 剪贴板为空")
+                            if (!silent) onResult?.invoke(I18n.t(R.string.err_clip_empty_mac, "Mac clipboard is empty."))
                         } else {
                             handleRemoteClipboard(text, force = force)
                             onResult?.invoke(null)
@@ -1537,7 +1536,7 @@ class SessionViewModel(
                     if (!silent) {
                         recordDiagnostic("获取 Mac 剪贴板失败: ${failure.message}")
                         postForConnection(connection) {
-                            onResult?.invoke(failure.message ?: "获取 Mac 剪贴板失败")
+                            onResult?.invoke(failure.message ?: I18n.t(R.string.err_clip_sync_failed, "Clipboard sync failed."))
                         }
                     }
                 } finally {
@@ -1554,14 +1553,14 @@ class SessionViewModel(
                     delay(2_500)
                     if (pendingRemotePullCallback === onResult) {
                         pendingRemotePullCallback = null
-                        onResult("Mac 未返回文本剪贴板（可能为空或非纯文本）")
+                        onResult(I18n.t(R.string.err_clip_mac_not_text, "Mac returned no plain-text clipboard content."))
                     }
                 }
             }
             val queued = submitInput(allowViewOnly = true) { it.requestApplePasteboard() }
             if (!queued && onResult != null) {
                 if (pendingRemotePullCallback === onResult) pendingRemotePullCallback = null
-                onResult("会话尚未就绪")
+                onResult(I18n.t(R.string.err_clip_not_ready, "Session is not ready to sync clipboard."))
             }
             return
         }
@@ -1571,7 +1570,7 @@ class SessionViewModel(
                 handleRemoteClipboard(lastRemoteClipboard, force = true)
                 onResult?.invoke(null)
             } else {
-                onResult?.invoke("尚未收到 Mac 剪贴板内容（请在 Mac 上先复制文本）")
+                onResult?.invoke(I18n.t(R.string.err_clip_no_mac_text, "No Mac clipboard text received yet (copy text on your Mac first)."))
             }
         }
     }
@@ -1592,7 +1591,7 @@ class SessionViewModel(
         if (value.length > 512 * 1024) value = value.take(512 * 1024)
         val pendingCallback = pendingRemotePullCallback.also { pendingRemotePullCallback = null }
         if (value.isEmpty()) {
-            pendingCallback?.invoke("Mac 剪贴板为空")
+            pendingCallback?.invoke(I18n.t(R.string.err_clip_empty_mac, "Mac clipboard is empty."))
             return
         }
         if (!clipboardSync && !force && pendingCallback == null) return
@@ -1919,7 +1918,7 @@ class SessionViewModel(
                     recordDiagnostic(
                         "SSH 剪贴板失败 ${(System.nanoTime() - sshStarted) / 1_000_000}ms: ${failure.message}",
                     )
-                    val msg = "${failure.message ?: "主机剪贴板写入失败"}，草稿已保留。"
+                    val msg = failure.message ?: I18n.t(R.string.session_text_interrupted, "Send interrupted. Draft kept. Check remote input before retrying.")
                     Log.d("ScreenPortTiming", "text_queue_ms=${(started - queuedAt) / 1_000_000} text_write_ms=$elapsed ok=false")
                     recordDiagnostic(
                         "批量写入完成 len=${text.length} 排队=${(started - queuedAt) / 1_000_000}ms 写入=${elapsed}ms 结果=$msg",
@@ -1978,7 +1977,7 @@ class SessionViewModel(
                 val writtenAt = System.nanoTime()
                 if (connection == connectionId) textFrameProbe.set(TextFrameProbe(connection, writtenAt))
             } catch (failure: Exception) {
-                error = "发送中断，草稿已保留。重试前请检查远端输入。"
+                error = I18n.t(R.string.session_text_interrupted, "Send interrupted. Draft kept. Check remote input before retrying.")
                 if (failure is IOException || failure is InterruptedException) throw failure
             } finally {
                 val elapsed = (System.nanoTime() - started) / 1_000_000

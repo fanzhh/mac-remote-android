@@ -20,3 +20,5 @@ captures/
 .alma-snapshots
 .wrangler/
 .vscode/
+__pycache__/
+*.pyc

@@ -15,6 +15,7 @@ import net.schmizz.sshj.common.DisconnectReason
 import net.schmizz.sshj.transport.TransportException
 import net.schmizz.sshj.transport.verification.HostKeyVerifier
 import net.schmizz.sshj.userauth.UserAuthException
+import net.schmizz.sshj.userauth.password.PasswordUtils
 import java.io.BufferedReader
 import java.io.Closeable
 import java.io.File
@@ -263,18 +264,11 @@ class SshTransport(
             }
             SshAuth.PRIVATE_KEY -> {
                 if (profile.sshKey.isBlank()) throw SshConnectionException(I18n.t(R.string.err_ssh_missing_key, "Please paste or import an SSH private key."))
-                val keyFile = File.createTempFile("screenport_key_", ".pem", cacheDir)
-                try {
-                    keyFile.writeText(profile.sshKey)
-                    val provider = if (profile.sshPassword.isBlank()) {
-                        client.loadKeys(keyFile.absolutePath)
-                    } else {
-                        client.loadKeys(keyFile.absolutePath, profile.sshPassword)
-                    }
-                    client.authPublickey(user, provider)
-                } finally {
-                    runCatching { keyFile.delete() }
-                }
+                val passwordFinder = profile.sshPassword
+                    .takeIf { it.isNotBlank() }
+                    ?.let { PasswordUtils.createOneOff(it.toCharArray()) }
+                val provider = client.loadKeys(profile.sshKey, null, passwordFinder)
+                client.authPublickey(user, provider)
             }
         }
     }

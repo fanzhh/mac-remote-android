@@ -47,12 +47,13 @@ class SecretVault {
         if (plain.isEmpty()) return ""
         return try {
             val cipher = Cipher.getInstance(transformation)
-            cipher.init(Cipher.ENCRYPT_MODE, secretKey() ?: return "")
+            val key = secretKey() ?: throw IllegalStateException("Android Keystore key unavailable")
+            cipher.init(Cipher.ENCRYPT_MODE, key)
             val cipherText = cipher.doFinal(plain.toByteArray(Charsets.UTF_8))
             val payload = cipher.iv + cipherText
             Base64.encodeToString(payload, Base64.NO_WRAP)
-        } catch (_: Exception) {
-            ""
+        } catch (e: Exception) {
+            throw IllegalStateException("Unable to encrypt credential with Android Keystore", e)
         }
     }
 

@@ -263,4 +263,14 @@
     <string name="session_scroll_bar">上下滚动条</string>
     <string name="session_scroll_up">向上滚动</string>
     <string name="session_scroll_down">向下滚动</string>
+    <string name="err_rfb_screen_too_large">远程屏幕过大（%1$s），超出本机解码或内存能力。</string>
+    <string name="err_rfb_virtual_unsupported">这台 Mac 不支持虚拟显示器配置，请确认 macOS 版本与登录账户认证。</string>
+    <string name="err_rfb_protocol_error">远程桌面协议异常（%1$s）。</string>
+    <string name="err_clip_not_ready">会话尚未就绪，当前无法同步剪贴板。</string>
+    <string name="err_clip_empty_phone">手机剪贴板为空，或系统尚未授予剪贴板焦点。</string>
+    <string name="err_clip_too_long">剪贴板内容过长（超过 256 KB）。</string>
+    <string name="err_clip_empty_mac">Mac 剪贴板为空。</string>
+    <string name="err_clip_mac_not_text">Mac 未返回文本剪贴板（可能为空或非纯文本）。</string>
+    <string name="err_clip_no_mac_text">尚未收到 Mac 剪贴板内容（请在 Mac 上先复制文本）。</string>
+    <string name="err_clip_sync_failed">剪贴板同步失败。</string>
 </resources>

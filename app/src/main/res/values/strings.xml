@@ -263,4 +263,14 @@
     <string name="session_scroll_bar">Vertical scroll bar</string>
     <string name="session_scroll_up">Scroll up</string>
     <string name="session_scroll_down">Scroll down</string>
+    <string name="err_rfb_screen_too_large">Remote screen (%1$s) exceeds device decoding or memory capacity.</string>
+    <string name="err_rfb_virtual_unsupported">This Mac does not support virtual display configuration. Check macOS version and account login.</string>
+    <string name="err_rfb_protocol_error">Remote desktop protocol error (%1$s).</string>
+    <string name="err_clip_not_ready">Session is not ready to sync clipboard.</string>
+    <string name="err_clip_empty_phone">Phone clipboard is empty or clipboard access is not focused yet.</string>
+    <string name="err_clip_too_long">Clipboard content is too large (over 256 KB).</string>
+    <string name="err_clip_empty_mac">Mac clipboard is empty.</string>
+    <string name="err_clip_mac_not_text">Mac returned no plain-text clipboard content.</string>
+    <string name="err_clip_no_mac_text">No Mac clipboard text received yet (copy text on your Mac first).</string>
+    <string name="err_clip_sync_failed">Clipboard sync failed.</string>
 </resources>

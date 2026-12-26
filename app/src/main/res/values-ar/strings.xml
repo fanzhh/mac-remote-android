@@ -263,4 +263,14 @@
     <string name="session_scroll_bar">شريط التمرير العمودي</string>
     <string name="session_scroll_up">التمرير لأعلى</string>
     <string name="session_scroll_down">التمرير لأسفل</string>
+    <string name="err_rfb_screen_too_large">تتجاوز الشاشة البعيدة (%1$s) قدرة فك التشفير أو الذاكرة على هذا الجهاز.</string>
+    <string name="err_rfb_virtual_unsupported">لا يدعم هذا Mac إعداد الشاشة الافتراضية. تحقق من إصدار macOS وتسجيل الدخول بالحساب.</string>
+    <string name="err_rfb_protocol_error">خطأ في بروتوكول سطح المكتب البعيد (%1$s).</string>
+    <string name="err_clip_not_ready">الجلسة غير جاهزة لمزامنة الحافظة.</string>
+    <string name="err_clip_empty_phone">حافظة الهاتف فارغة أو لا تملك التطبيق صلاحية التركيز بعد.</string>
+    <string name="err_clip_too_long">محتوى الحافظة كبير جدًا (أكثر من 256 كيلوبايت).</string>
+    <string name="err_clip_empty_mac">حافظة Mac فارغة.</string>
+    <string name="err_clip_mac_not_text">لم يُرجع Mac محتوى نصيًا من الحافظة.</string>
+    <string name="err_clip_no_mac_text">لم يتم استلام نص من حافظة Mac بعد (انسخ نصًا على Mac أولًا).</string>
+    <string name="err_clip_sync_failed">فشلت مزامنة الحافظة.</string>
 </resources>
