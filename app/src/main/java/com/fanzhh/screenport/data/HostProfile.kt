@@ -38,7 +38,7 @@ data class HostProfile(
     val preferredMode: SessionMode = SessionMode.TOUCHPAD,
     val preferredQuality: QualityMode = QualityMode.AUTO,
     val preferredResolution: String? = null,
-    val preferredVirtualHiDpi: Boolean = false,
+    val preferredVirtualHiDpi: Boolean = true,
     val preferredZoom: Float = 1.0f,
 ) {
     val displayName: String

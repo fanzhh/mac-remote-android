@@ -201,6 +201,11 @@ class RemoteViewportTest {
     }
 
     @Test
+    fun hostProfileDefaultsToRetinaVirtualHiDpi() {
+        assertTrue(com.fanzhh.screenport.data.HostProfile().preferredVirtualHiDpi)
+    }
+
+    @Test
     fun stickyModifiersMapSystemKeyboardCharsToShortcutKeysyms() {
         assertEquals('v'.code, resolveStickyShortcutKeysym('v', KeyModifiers(meta = true)))
         // Auto-capitalized first letter on Android keyboard still resolves to lowercase keysym

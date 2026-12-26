@@ -88,7 +88,7 @@ data class RfbOptions(
     /** ZRLE, CopyRect, Raw, DesktopSize and RichCursor (-239) pseudo-encodings. */
     val encodings: IntArray = intArrayOf(16, 1, 0, -223, -239),
     val shared: Boolean = true,
-    val maxPixels: Int = 16_000_000,
+    val maxPixels: Int = 36_000_000,
     val appleVirtualDisplay: Boolean = false,
     val viewOnly: Boolean = false,
     val initialPixelFormat: RfbPixelFormat = RfbPixelFormat.TRUE_COLOR_32,

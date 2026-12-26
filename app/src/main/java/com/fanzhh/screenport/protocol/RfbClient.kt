@@ -369,7 +369,7 @@ class RfbClient(
         width = input.readUnsignedShort()
         height = input.readUnsignedShort()
         if (width <= 0 || height <= 0) throw RfbException("服务器屏幕尺寸无效")
-        if (width.toLong() * height.toLong() > options.maxPixels) {
+        if (!options.appleVirtualDisplay && width.toLong() * height.toLong() > options.maxPixels) {
             throw RfbException("远程屏幕过大（${width}×${height}），超出本机解码能力")
         }
         skipFully(16) // server pixel format, we override it below
@@ -388,7 +388,12 @@ class RfbClient(
             0
         }
         desktopName = decodeText(nameBytes.copyOfRange(nameOffset, nameBytes.size)).trim('\u0000', ' ')
-        pixels = IntArray(width * height)
+        // Virtual display connections immediately switch away from the physical desktop via
+        // APPLE_DISPLAY_CONFIGURATION; defer allocating or enforcing maxPixels until a layout
+        // or pixel rectangle is actually used.
+        if (!options.appleVirtualDisplay) {
+            pixels = allocatePixelBuffer(width, height)
+        }
     }
 
     private fun sendSetPixelFormat(format: RfbPixelFormat = currentPixelFormat) {
@@ -541,6 +546,7 @@ class RfbClient(
             when (encoding) {
                 0 -> {
                     checkRect(x, y, w, h)
+                    ensurePixelBuffer()
                     frameBytes += decodeRaw(x, y, w, h)
                     encodingTag = if (encodingTag.isEmpty() || encodingTag == "Raw") "Raw" else "Mix"
                     receivedPixels += w.toLong() * h
@@ -548,6 +554,7 @@ class RfbClient(
                 }
                 1 -> {
                     checkRect(x, y, w, h)
+                    ensurePixelBuffer()
                     decodeCopyRect(x, y, w, h)
                     frameBytes += 4
                     if (encodingTag.isEmpty()) encodingTag = "Copy"
@@ -555,6 +562,7 @@ class RfbClient(
                 }
                 16 -> {
                     checkRect(x, y, w, h)
+                    ensurePixelBuffer()
                     frameBytes += decodeZrle(x, y, w, h)
                     encodingTag = if (encodingTag.isEmpty() || encodingTag == "ZRLE") "ZRLE" else "Mix"
                     receivedPixels += w.toLong() * h
@@ -772,15 +780,32 @@ class RfbClient(
         }
     }
 
+    private fun allocatePixelBuffer(targetWidth: Int, targetHeight: Int): IntArray {
+        val totalPixels = targetWidth.toLong() * targetHeight.toLong()
+        if (totalPixels > options.maxPixels) {
+            throw RfbException("远程屏幕过大（${targetWidth}×${targetHeight}），超出本机解码能力")
+        }
+        return try {
+            IntArray(totalPixels.toInt())
+        } catch (oom: OutOfMemoryError) {
+            throw RfbException("远程屏幕过大（${targetWidth}×${targetHeight}），本机内存不足", oom)
+        }
+    }
+
+    private fun ensurePixelBuffer() {
+        val expected = width * height
+        if (pixels.size != expected) {
+            pixels = allocatePixelBuffer(width, height)
+        }
+    }
+
     private fun applyResize(newWidth: Int, newHeight: Int) {
         if (newWidth <= 0 || newHeight <= 0) return
-        if (newWidth.toLong() * newHeight.toLong() > options.maxPixels) {
-            throw RfbException("远程屏幕过大（${newWidth}×${newHeight}）")
-        }
+        val nextPixels = allocatePixelBuffer(newWidth, newHeight)
         synchronized(pixelsLock) {
             width = newWidth
             height = newHeight
-            pixels = IntArray(newWidth * newHeight)
+            pixels = nextPixels
         }
         callbacks.onResize(newWidth, newHeight)
     }

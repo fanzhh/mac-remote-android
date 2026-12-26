@@ -131,7 +131,7 @@ class ProfileStore(context: Context) {
             else -> runCatching { QualityMode.valueOf(raw) }.getOrDefault(QualityMode.AUTO)
         }
         val preferredResolution = obj.optString("preferredResolution", "").ifBlank { null }
-        val preferredVirtualHiDpi = obj.optBoolean("preferredVirtualHiDpi", false)
+        val preferredVirtualHiDpi = obj.optBoolean("preferredVirtualHiDpi", true)
         val preferredZoom = obj.optDouble("preferredZoom", 1.0).toFloat().coerceIn(1.0f, 3.0f)
         return HostProfile(
             id = obj.optString("id").ifBlank { java.util.UUID.randomUUID().toString() },

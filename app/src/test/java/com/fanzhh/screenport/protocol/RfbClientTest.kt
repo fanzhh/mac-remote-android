@@ -592,6 +592,197 @@ class RfbClientTest {
         assertEquals(1778, standardBytes.getInt(payloadOffset + 176))
     }
 
+    @Test
+    fun defaultMaxPixelsCovers6kAnd8kDesktops() {
+        val defaults = RfbOptions()
+        assertTrue(defaults.maxPixels >= 6016 * 3384)
+        assertTrue(defaults.maxPixels >= 7680 * 4320)
+    }
+
+    @Test
+    fun standardSessionRejectsDesktopExceedingMaxPixels() {
+        val serverSocket = ServerSocket(0)
+        val failure = AtomicReference<Throwable?>(null)
+        val serverThread = Thread {
+            try {
+                serverSocket.use { server ->
+                    server.accept().use { socket ->
+                        socket.soTimeout = 5000
+                        val input = DataInputStream(BufferedInputStream(socket.getInputStream()))
+                        val output = DataOutputStream(BufferedOutputStream(socket.getOutputStream()))
+                        output.write("RFB 003.008\n".toByteArray())
+                        output.flush()
+                        input.readFully(ByteArray(12))
+                        output.writeByte(1)
+                        output.writeByte(1) // None auth
+                        output.flush()
+                        assertEquals(1, input.readUnsignedByte())
+                        output.writeInt(0) // SecurityResult OK
+                        output.flush()
+                        assertEquals(1, input.readUnsignedByte()) // ClientInit
+                        output.writeShort(4000)
+                        output.writeShort(3000)
+                        output.write(ByteArray(16))
+                        output.writeInt(3)
+                        output.write("Mac".toByteArray())
+                        output.flush()
+                    }
+                }
+            } catch (t: Throwable) {
+                failure.set(t)
+            }
+        }
+        serverThread.start()
+
+        Socket("127.0.0.1", serverSocket.localPort).use { socket ->
+            socket.soTimeout = 5000
+            val client = RfbClient(
+                rawInput = socket.getInputStream(),
+                rawOutput = socket.getOutputStream(),
+                credentials = Credentials(authMode = AuthMode.NONE, allowNone = true),
+                callbacks = RecordingCallbacks(),
+                options = RfbOptions(maxPixels = 1_000_000),
+            )
+            var thrown: RfbException? = null
+            try {
+                client.connect()
+            } catch (e: RfbException) {
+                thrown = e
+            } finally {
+                client.close()
+            }
+            assertNotNull(thrown)
+            assertTrue(thrown!!.message!!.contains("远程屏幕过大"))
+        }
+        serverThread.join(5000)
+        failure.get()?.let { throw AssertionError(it) }
+    }
+
+    @Test
+    fun virtualDisplayAllowsOversizedInitialPhysicalDesktopBeforeLayoutSwitch() {
+        val username = "macuser"
+        val password = "secret"
+        val random = SecureRandom()
+        val prime = BigInteger.probablePrime(256, random)
+        val generator = BigInteger.valueOf(2)
+        val keyLength = 32
+        val serverSocket = ServerSocket(0)
+        val failure = AtomicReference<Throwable?>(null)
+        val serverThread = Thread {
+            try {
+                serverSocket.use { server ->
+                    server.accept().use { socket ->
+                        socket.soTimeout = 5000
+                        val input = DataInputStream(BufferedInputStream(socket.getInputStream()))
+                        val output = DataOutputStream(BufferedOutputStream(socket.getOutputStream()))
+                        output.write("RFB 003.889\n".toByteArray())
+                        output.flush()
+                        input.readFully(ByteArray(12))
+                        output.writeByte(1)
+                        output.writeByte(30) // Apple DH auth
+                        output.flush()
+                        assertEquals(30, input.readUnsignedByte())
+
+                        val serverPrivate = BigInteger(200, random).max(BigInteger.valueOf(2))
+                        val serverPublic = generator.modPow(serverPrivate, prime)
+                        output.writeShort(2)
+                        output.writeShort(keyLength)
+                        output.write(fixed(prime, keyLength))
+                        output.write(fixed(serverPublic, keyLength))
+                        output.flush()
+
+                        val cipherText = ByteArray(128)
+                        val clientPublicBytes = ByteArray(keyLength)
+                        input.readFully(cipherText)
+                        input.readFully(clientPublicBytes)
+
+                        output.writeInt(0) // SecurityResult OK
+                        output.flush()
+                        assertEquals(0x81, input.readUnsignedByte()) // ClientInit virtual display
+
+                        // Physical desktop exceeds maxPixels (8000x5000 = 40M > 2M), but virtual
+                        // display immediately negotiates down to 1600x1200.
+                        output.writeShort(8000)
+                        output.writeShort(5000)
+                        output.write(ByteArray(16))
+                        val capabilityBytes = ByteArray(22)
+                        val capByteIndex = 6 + APPLE_DISPLAY_CONFIGURATION / 8
+                        val capBit = 1 shl (7 - APPLE_DISPLAY_CONFIGURATION % 8)
+                        capabilityBytes[capByteIndex] = capBit.toByte()
+                        val name = "Mac".toByteArray()
+                        output.writeInt(capabilityBytes.size + name.size)
+                        output.write(capabilityBytes)
+                        output.write(name)
+                        output.flush()
+
+                        // Expect initial Apple display config + SetPixelFormat + SetEncodings, then send layout.
+                        while (true) {
+                            when (val msgType = input.readUnsignedByte()) {
+                                0 -> input.skipBytes(19)
+                                2 -> {
+                                    input.readUnsignedByte()
+                                    val count = input.readUnsignedShort()
+                                    repeat(count) { input.readInt() }
+                                }
+                                4 -> input.skipBytes(7)
+                                5 -> input.skipBytes(7)
+                                APPLE_DISPLAY_CONFIGURATION -> {
+                                    input.readUnsignedByte()
+                                    val len = input.readUnsignedShort()
+                                    input.skipBytes(len)
+                                    break
+                                }
+                                else -> throw AssertionError("unexpected client message $msgType")
+                            }
+                        }
+
+                        // Send FramebufferUpdate with APPLE_DISPLAY_LAYOUT = 1600x1200.
+                        output.writeByte(0)
+                        output.writeByte(0)
+                        output.writeShort(1)
+                        output.writeShort(0)
+                        output.writeShort(0)
+                        output.writeShort(0)
+                        output.writeShort(0)
+                        output.writeInt(APPLE_DISPLAY_LAYOUT)
+                        output.writeShort(20)
+                        val layout = ByteBuffer.allocate(20)
+                        layout.putShort(6, 1600.toShort())
+                        layout.putShort(8, 1200.toShort())
+                        layout.putInt(14, 1)
+                        output.write(layout.array())
+                        output.flush()
+                        Thread.sleep(300)
+                    }
+                }
+            } catch (t: Throwable) {
+                failure.set(t)
+            }
+        }
+        serverThread.start()
+
+        val callbacks = RecordingCallbacks()
+        Socket("127.0.0.1", serverSocket.localPort).use { socket ->
+            socket.soTimeout = 5000
+            val client = RfbClient(
+                rawInput = socket.getInputStream(),
+                rawOutput = socket.getOutputStream(),
+                credentials = Credentials(username = username, password = password, authMode = AuthMode.MAC_ACCOUNT),
+                callbacks = callbacks,
+                options = RfbOptions(
+                    maxPixels = 2_000_000,
+                    appleVirtualDisplay = true,
+                ),
+            )
+            client.connect()
+            client.close()
+        }
+        serverThread.join(5000)
+        failure.get()?.let { throw AssertionError(it) }
+        assertEquals(1600, callbacks.connectedWidth)
+        assertEquals(1200, callbacks.connectedHeight)
+    }
+
     private fun readUntilUpdateRequest(input: DataInputStream) {
         var sawRequest = false
         while (!sawRequest) {
